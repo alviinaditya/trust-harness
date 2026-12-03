@@ -32,6 +32,8 @@ Show the plan in ≤8 lines: the areas, the reviewer count, the AC-verifier coun
 
 Start one `trust-harness:quality-reviewer` per area, all in one message, with `model` set to `models.reviewer`. Start at most `review.max_parallel` × 2 at once; batch the rest. The brief: mode `audit`, the area's paths, its longest files and hotspots from the inventory, the rubric path, `conventions.rules`, the `project.docs` paths, its review steps (ids and the source paths printed by `scope --all --on audit`), and "flag likely duplication with other areas as B3 (unconfirmed)".
 
+Waiting for subagents: their results arrive by themselves as notifications. Don't poll, sleep, or call ScheduleWakeup or other timers while you wait. A pending timer keeps the session busy long after the work is done.
+
 ## 4. Acceptance criteria (if chosen)
 
 Start `trust-harness:ac-verifier` subagents in one message, 2-3 features each, after the step-1 test run has finished, so they don't share test databases with it. If `verify.isolation` is set, give each verifier that recipe with its own `{n}`. If it's empty and the project's tests use a shared database, start the verifiers one at a time. The brief: mode `derive`, each feature's doc path and code paths (found with an `Explore` subagent if unknown), the spec template path, and the step-1 RESULT lines. Each verifier derives 3-6 ACs per feature from what the doc promises and verifies them, so every doc is read once. From the replies, write one `.harness/specs/audit-<feature-slug>.md` per feature with `status: derived`, ticking the ACs that passed.
@@ -44,4 +46,4 @@ A review step that no reviewer lists in `APPLIED` did not run. Report it as NOT 
 
 ## 6. Report
 
-Write `.harness/reports/<yyyy-mm-dd>-audit.md` in the audit format: grades follow the rules there, top fixes are ordered by value ÷ effort, and every claim carries its evidence. Then reply in ≤15 lines: the scorecard, the top 5 fixes, and the report path. Offer to turn the top fixes into specs with `/trust-harness:plan`, one spec per fix theme.
+Write `.harness/reports/<yyyy-mm-dd>-audit[-<path-slug>].md` (add `-<path-slug>` when a path was given). Never overwrite a report: if the name is taken, add `-2`, `-3`, and so on. Use the audit format: grades follow the rules there, top fixes are ordered by value ÷ effort, and every claim carries its evidence. Then reply in ≤15 lines: the scorecard, the top 5 fixes, and the report path. Offer to turn the top fixes into specs with `/trust-harness:plan`, one spec per fix theme.

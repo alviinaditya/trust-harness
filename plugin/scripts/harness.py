@@ -230,6 +230,7 @@ def cmd_scope(args: argparse.Namespace) -> int:
     config = load_config(root, args.config)
     files, label = scope_for(args, root, config)
     print(f"SCOPE {label}")
+    print(f"STATE {verify_state(root, args.config, args.spec, label)}")
     if files is not None:
         print(f"CHANGED {len(files)} files")
         print_list(files)
@@ -265,6 +266,33 @@ def code_state(root: Path) -> str:
         if f and path.is_file() and not f.startswith(".harness/"):
             digest.update(f.encode() + hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def spec_criteria(spec: Path) -> str:
+    """The spec's acceptance-criteria section with checkbox state removed, so ticking boxes keeps it equal."""
+    lines, inside = [], False
+    for line in spec.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            inside = line.strip().lower() == "## acceptance criteria"
+            continue
+        if inside:
+            lines.append(re.sub(r"^(\s*)- \[[ xX]\] ", r"\1- ", line).rstrip())
+    return "\n".join(lines).strip()
+
+
+def verify_state(root: Path, config_override: str | None, spec: str | None, scope_label: str) -> str:
+    """What a verify verdict depends on: the code, the diff's base, the harness config, the spec's criteria."""
+    digest = hashlib.sha256((code_state(root) + scope_label).encode())
+    config_path = Path(config_override) if config_override else harness_dir(root) / "config.toml"
+    digest.update(config_path.read_bytes())
+    if spec:
+        path = Path(spec) if Path(spec).is_absolute() else root / spec
+        if not path.exists():
+            path = harness_dir(root) / "specs" / Path(spec).name
+        if not path.exists():
+            die(f"spec not found: {spec}")
+        digest.update(spec_criteria(path).encode())
+    return digest.hexdigest()[:12]
 
 
 def render_command(step: dict, scoped: list[str] | None) -> str:
@@ -572,6 +600,7 @@ def main() -> int:
 
     p = scoped("scope", "changed files and applicable steps")
     p.add_argument("--on", choices=sorted(STAGES), default="verify")
+    p.add_argument("--spec", help="spec path; its acceptance criteria join the STATE fingerprint")
     p.set_defaults(func=cmd_scope)
 
     p = scoped("checks", "run command steps")

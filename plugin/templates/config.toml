@@ -36,6 +36,7 @@ tail_lines = 25                      # failure output lines shown; the full log 
 
 [build]
 commit = "never"                     # never | per-task | ask
+max_parallel = 3                     # most builder subagents started at once
 
 [verify]
 fail_on = "major"                    # lowest confirmed finding severity that fails verify: blocker | major | minor
@@ -47,7 +48,8 @@ isolation = ""                       # e.g. "use TEST_DATABASE_URL=postgres://..
 max_parallel = 3                     # most reviewer subagents started at once
 
 [models]
-reviewer = "sonnet"                  # quality-reviewer subagent
+builder = "sonnet"                   # builder subagents that write the code
+reviewer = "opus"                    # quality-reviewer subagent: a review miss is never caught later
 verifier = "opus"                    # ac-verifier subagent; "inherit" uses the session model
 
 [plan]

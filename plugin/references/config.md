@@ -25,10 +25,12 @@ One file per project, in TOML. `templates/config.toml` is the starting point, an
 | (cache) | — | `checks` remembers each passing step per code state (HEAD + uncommitted diff + untracked files) and command, and prints `PASS <id> (cached ...)` instead of rerunning. Failures are never cached. `--no-cache` forces a run. |
 | `checks.tail_lines` | `25` | Lines of failure output printed; the full log goes to `.harness/logs/<id>.log`. |
 | `build.commit` | `"never"` | `never`: leave committing to the user. `per-task`: one commit per finished task, following conventions. `ask`: ask once per build. |
+| `build.max_parallel` | `3` | Upper bound on builder subagents started at once. |
 | `verify.fail_on` | `"major"` | Lowest confirmed finding severity that fails verify. |
 | `verify.isolation` | `""` | How a verifier gets its own test state (database, Redis db) when several run at once. `{n}` is replaced with a per-verifier number. Empty: verifiers that run tests are started one at a time. |
 | `review.max_parallel` | `3` | Upper bound on reviewer subagents started at once. |
-| `models.reviewer` | `"sonnet"` | Model for `quality-reviewer`. |
+| `models.builder` | `"sonnet"` | Model for `builder` subagents; `"inherit"` uses the session's model. |
+| `models.reviewer` | `"opus"` | Model for `quality-reviewer`. Triage drops a reviewer's false findings, but nothing catches what it misses, so it runs on the strong model. |
 | `models.verifier` | `"opus"` | Model for `ac-verifier`; `"inherit"` uses the session's model. |
 | `plan.default_acs` | see template | ACs checked for every spec. Plan keeps those that apply to the change and lists the rest as skipped, with a reason. Phrase them so that applicability is easy to judge. |
 | `tracker.kind` | `"local"` | `local`: specs only. `mcp`: also mirror to a task tracker (below). |

@@ -3,6 +3,7 @@
 Run: python3 -m unittest discover -s tests
 """
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -104,10 +105,32 @@ class HarnessTest(unittest.TestCase):
         code, out = self.run_cli("scope")
         self.assertEqual(code, 0)
         self.assertIn("CHANGED 1 files", out)
+        self.assertRegex(out, r"STATE [0-9a-f]{12}")
         self.assertIn("src/app.py", out)
         self.assertNotIn("gen/out.py", out)
         self.assertIn("broken", out)
         self.assertNotIn("style-guide", out)
+
+    def test_state_changes_with_criteria_and_config_but_not_checkboxes(self):
+        self.write("src/app.py", "x = 1\n")
+        spec = ".harness/specs/s.md"
+        self.write(spec, "---\nstatus: approved\n---\n## Acceptance criteria\n- [ ] AC-1: works\n## Notes\n")
+
+        def state(*extra):
+            code, out = self.run_cli("scope", "--spec", spec, *extra)
+            self.assertEqual(code, 0, out)
+            return re.search(r"STATE ([0-9a-f]{12})", out).group(1)
+
+        first = state()
+        self.assertNotEqual(state("--all"), first)
+        self.write(spec, "---\nstatus: verified\n---\n## Acceptance criteria\n- [x] AC-1: works\n## Notes\nbuilt\n")
+        self.assertEqual(state(), first)
+        self.write(spec, "---\nstatus: verified\n---\n## Acceptance criteria\n- [x] AC-1: works fast\n## Notes\n")
+        changed = state()
+        self.assertNotEqual(changed, first)
+        config = self.root / ".harness/config.toml"
+        config.write_text(config.read_text() + "\n# new step soon\n")
+        self.assertNotEqual(state(), changed)
 
     def test_scope_resolves_review_sources(self):
         self.write("src/card.tsx", "")

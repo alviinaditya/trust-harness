@@ -41,7 +41,7 @@ Evidence is one of:
 ```markdown
 # Verify: <spec title or branch>
 
-Verdict: **PASS | FAIL | INCOMPLETE** · Base: `<ref>` · Head: `<short sha>` · Date: <yyyy-mm-dd>
+Verdict: **PASS | FAIL | INCOMPLETE** · Base: `<ref>` · Head: `<short sha>` · State: `<STATE from scope>` · Date: <yyyy-mm-dd>
 Spec: `.harness/specs/<file>.md` (or "none")
 
 ## Acceptance criteria
@@ -100,9 +100,9 @@ Date: <yyyy-mm-dd> · Commit: `<short sha>` · Areas: <n> · Reviewers: <n> · M
 ```
 
 Grade per question, from confirmed findings only:
-- **A**: no blocker, at most 2 major.
-- **B**: no blocker, 3 to 6 major.
-- **C**: 1 blocker, or more than 6 major.
+- **A**: no blocker and no major. An A means nothing significant was found.
+- **B**: no blocker, 1 to 3 major.
+- **C**: 1 blocker, or 4 or more major.
 - **D**: 2 or more blockers.
 - For the AC question, over all verified ACs: **A** = no FAIL and at most 10% UNVERIFIED; **B** = FAIL at most 5% or UNVERIFIED at most 25%; **C** = FAIL at most 15%; **D** = more. Say how many features were sampled out of how many the docs describe.
 - For gate questions (git, checks), after triage: **A** = PASS; **B** = warnings of 1-2 kinds; **C** = warnings of 3 or more kinds; **D** = a blocking step failed or a secret was confirmed. A false positive dropped in triage doesn't count.

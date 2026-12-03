@@ -29,11 +29,14 @@ Follow the spec template:
 - **Approach**: the smallest design that works. Reuse existing modules and patterns. Name what gets simpler or deleted, not only what gets added. No speculative abstractions, options, or extension points.
 - **Tasks**: ordered and small. Each ends in a check that can be run.
 - **ACs**: observable behavior, one per AC, each with a method (`test`, `command`, `review`, `manual`) and a `how`. Cover the error and edge cases that matter.
-- **Default ACs**: judge each of `plan.default_acs` against what this change touches. Keep the ones that apply, with `source: default`. Skip the rest yourself and name them in one line with the reason, for example `Skipped defaults: tests cover behavior, locale text (KB-only change)`. Never offer the user an AC you would advise dropping.
+- **Default ACs**: judge each of `plan.default_acs` against what this change touches. Keep the ones that apply, with `source: default`. Skip the rest yourself and name them in one line with the reason, for example `Skipped defaults: tests cover behavior, locale text (KB-only change)`. Never offer the user an AC you would advise dropping. Never reword a default AC to tolerate a failing step. If a blocking step already fails on the base branch, ask the user once: fix it in this spec as its own task (Recommended), or fix it first in a separate spec. Verify fails while any blocking step fails, whatever the ACs say.
 
 ## 4. The user chooses the ACs
 
-Use AskUserQuestion with `multiSelect: true`. Put up to 4 ACs in each question and use up to 4 questions per call. Label each option `AC-n <3-word gist>`, and put the full AC and its method in the description. Say in the question text that unselected ACs are dropped and that "Other" adds the user's own. Put the skipped-defaults line in the question text too, so the user can bring one back through "Other".
+A tick always means "keep". Ask in two steps, so agreeing with the plan takes one click:
+
+1. One single-select AskUserQuestion: "Use these N acceptance criteria?" Options: `Use all N (Recommended)`, `Choose which to keep`. Put the whole AC list (`AC-n: text — method`) in the first option's `preview`, so the dialog shows it, and the skipped-defaults line in the question text. The user can type their own ACs through "Other": keep all the listed ones and add those.
+2. Only after `Choose which to keep`: AskUserQuestion with `multiSelect: true`, up to 4 ACs per question and up to 4 questions per call. Label each option `AC-n <3-word gist>` and put the full AC and its method in the description. The question text says: "Tick the ACs to keep; unticked ones are dropped. Type your own to add it."
 
 - Rewrite every user-added AC into the same format, give it a method, mark it `source: user`, and number it after the others.
 - More than 16 candidate ACs means the feature is too big. Propose a split into smaller specs instead of asking.

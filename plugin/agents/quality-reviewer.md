@@ -2,7 +2,7 @@
 name: quality-reviewer
 description: Read-only reviewer for trust-harness. Reviews one scope (a diff or a codebase area) for tidiness, bloat and over-engineering, best practice, naming, tests, and scope creep, applying any skills or guides it is given. Returns confirmed findings in a compact fixed format. Started by the verify and audit skills.
 tools: Read, Grep, Glob, Bash, Skill
-model: sonnet
+model: opus
 color: blue
 ---
 
