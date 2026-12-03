@@ -5,8 +5,10 @@ Short, fixed formats. Agents produce them, and both people and later agents read
 ## Finding line (reviewers)
 
 ```
-- [<severity>] <category>/<rule> <path>:<line> — <problem>. Fix: <smallest fix>.
+- [<severity>] <category>/<rule> <path>:<line> — <problem>. Fix: <smallest fix>.[ Lint: <tool> <rule> — <what it matches>.]
 ```
+
+The `Lint:` part is optional. A reviewer adds it when a linter rule could catch every future case of the problem (see "Rules to add" below).
 
 Example:
 
@@ -57,6 +59,9 @@ Spec: `.harness/specs/<file>.md` (or "none")
 
 Dropped as unconfirmed: <n>
 
+## Rules to add
+<from confirmed findings marked Lint:, see below; omit the section when there are none>
+
 ## Next steps
 <numbered, smallest first; what makes the verdict PASS>
 ```
@@ -92,12 +97,27 @@ Date: <yyyy-mm-dd> · Commit: `<short sha>` · Areas: <n> · Reviewers: <n> · M
 ### <area>
 <confirmed finding lines>
 
+## Rules to add
+<from confirmed findings marked Lint:, see below; omit the section when there are none>
+
 ## Acceptance criteria (if run)
 <per feature: AC table as in the verify report>
 
 ## Raw gate output
 <the RESULT lines and WARN headings from the scripts, not full logs>
 ```
+
+## Rules to add
+
+A finding fixed once comes back with the next change; a lint rule stops it for good, at no token cost, at the line where it happens. This section lists the rules that would have caught confirmed findings:
+
+```
+- <tool> <rule>: <what it forbids>. Message: "<what to do instead>". Catches: <finding paths, n>. Elsewhere today: <n places, or "none">.
+```
+
+- Only confirmed findings marked `Lint:`. Merge findings that one rule would catch. At most 5, most occurrences first, then most severe.
+- The message says the fix, not only the ban: the agent that trips the rule reads it and corrects the code.
+- "Elsewhere today" is a grep for the same pattern outside the findings, so the user knows what turning the rule on would break.
 
 Grade per question, from confirmed findings only:
 - **A**: no blocker and no major. An A means nothing significant was found.

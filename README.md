@@ -28,7 +28,7 @@ It works with any tech stack. The stack-specific parts (linters, test runners, b
 
 1. **Plan.** The agent restates the goal, proposes the smallest design, and drafts acceptance criteria (ACs). Each AC names how it is checked: `test`, `command`, `review`, or `manual`. One click accepts them all; "Choose which to keep" lets you tick the ones you want, and you can type your own. The result is a spec in `.harness/specs/`.
 2. **Build.** The session orchestrates and `builder` subagents write the code. There is one builder per task. A large task is split into builders that own disjoint files and run in parallel. After each batch, the session runs the steps marked `on = ["build"]` once, sends failures back to a fresh builder, and commits per the project's policy. Nobody passes a check by skipping tests or disabling lint rules.
-3. **Verify.** Scripts run the gates first. Then fresh subagents that didn't write the code review the diff against the rubric and your registered skills, and the AC verifier decides each AC with evidence. The main agent re-reads every serious finding before it reports it. The verdict is PASS, FAIL, or INCOMPLETE; UNVERIFIED never counts as a pass.
+3. **Verify.** Scripts run the gates first. Then fresh subagents that didn't write the code review the diff against the rubric and your registered skills, and the AC verifier decides each AC with evidence. The main agent re-reads every serious finding before it reports it. The verdict is PASS, FAIL, or INCOMPLETE; UNVERIFIED never counts as a pass. Findings a linter could catch come with a "Rules to add" list, so a mistake is fixed once and then blocked for good.
 4. **Audit.** For code that already exists: the same lenses, split across areas, with ACs optionally derived from your docs. The report grades each question A to D.
 
 ## Install
@@ -225,6 +225,7 @@ AI help is only worth it if it is faster than doing the work by hand, so the har
 - **Unchanged code is not verified twice.** `scope` prints a `STATE` fingerprint of the code, the harness config, and the spec's criteria, and each verify report records it. When the last PASS report has the same state, verify answers from that report in seconds (`--force` reruns it).
 - **Slow steps don't block judgment.** The quality reviewer starts in the same message as the gates, so a long test suite and the review run side by side. Builders and reviewers of one batch run in parallel.
 - **Waiting is event-driven.** Skills wait for subagent notifications and never set timers, so a session ends as soon as its work does.
+- **Findings become rules.** When a reviewer's finding is a pattern a linter can match (an import, a call, a literal), the report proposes the rule, with a message that says the fix. Once added and proven with a planted violation, that mistake costs no review tokens again.
 - **No always-on hooks** and no context injected into every turn. Skills load only when invoked.
 - **Proof that review steps ran.** Reviewers must list the steps they applied (`APPLIED`), and a missing step is reported as NOT RUN, never as a pass.
 - **Audit asks before it spends.** It shows the reviewer count and lets you narrow the scope first.

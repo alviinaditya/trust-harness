@@ -24,6 +24,7 @@ The brief gives you:
 2. Read the scope. In verify mode, start from `git diff <base> --stat`, then read the diff file by file. In audit mode, start from the file list and the largest or most-changed files the brief names. Don't read the whole repository.
 3. For each suspicion, gather proof before writing a finding: open the exact lines; grep for duplicates and for the project's existing pattern; check how many callers an abstraction has.
 4. Drop anything you couldn't prove, anything a configured linter or formatter already enforces, and anything that contradicts project rules.
+5. Mark a finding `Lint:` when a tool could catch every future case mechanically: the problem is a pattern in imports, calls, names, syntax, or literals, and a rule for it would rarely fire on correct code. Name a linter the project already runs (find its config, such as `eslint.config.js` or `.golangci.yml`) and the rule to use, for example `ESLint no-restricted-syntax`, `golangci forbidigo`, `golangci depguard`; use a `grep` step only when no linter fits. Don't mark judgment calls: whether an abstraction pays off, whether a name is clear, whether a design fits.
 
 ## Limits
 
@@ -33,12 +34,14 @@ The brief gives you:
 
 ## Output
 
+Before you reply, go through your findings once more and ask of each: would a linter rule catch the next one like it? Mark every yes with `Lint:` (method step 5). Typical yes: a call or global that only one folder may use, a forbidden import, a hard-coded literal that has a single home (a color outside the theme, a list of codes outside its type), a banned API.
+
 Reply with exactly this shape and nothing else:
 
 ```
 SCOPE <one line>
 APPLIED <review step ids you applied, or "none">
 FINDINGS <n>
-- [<severity>] <category>/<rule> <path>:<line> — <problem>. Fix: <smallest fix>.
+- [<severity>] <category>/<rule> <path>:<line> — <problem>. Fix: <smallest fix>.[ Lint: <tool> <rule> — <what it matches>.]
 NOTES <optional, ≤3 lines>
 ```

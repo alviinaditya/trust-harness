@@ -40,10 +40,10 @@ Start `trust-harness:ac-verifier` subagents in one message, 2-3 features each, a
 
 ## 5. Triage
 
-Confirm every `blocker` and `major` by opening the cited lines. With more than 15 to confirm, give the batch to one `quality-reviewer` with the brief "Confirm or reject each finding below by reading the code; reply `CONFIRMED`/`REJECTED <reason>` per line." Resolve the cross-area B3 candidates by grep. Drop what isn't confirmed, and count the drops.
+Confirm every `blocker` and `major` by opening the cited lines. With more than 15 to confirm, give the batch to one `quality-reviewer` with the brief "Confirm or reject each finding below by reading the code; reply `CONFIRMED`/`REJECTED <reason>` per line." Resolve the cross-area B3 candidates by grep. Drop what isn't confirmed, and count the drops. Add `Lint:` to a confirmed finding the reviewer left unmarked when a linter rule plainly fits it.
 
 A review step that no reviewer lists in `APPLIED` did not run. Report it as NOT RUN in the scorecard notes.
 
 ## 6. Report
 
-Write `.harness/reports/<yyyy-mm-dd>-audit[-<path-slug>].md` (add `-<path-slug>` when a path was given). Never overwrite a report: if the name is taken, add `-2`, `-3`, and so on. Use the audit format: grades follow the rules there, top fixes are ordered by value ÷ effort, and every claim carries its evidence. Then reply in ≤15 lines: the scorecard, the top 5 fixes, and the report path. Offer to turn the top fixes into specs with `/trust-harness:plan`, one spec per fix theme.
+Write `.harness/reports/<yyyy-mm-dd>-audit[-<path-slug>].md` (add `-<path-slug>` when a path was given). Never overwrite a report: if the name is taken, add `-2`, `-3`, and so on. Use the audit format: grades follow the rules there, top fixes are ordered by value ÷ effort, every claim carries its evidence, and `Rules to add` lists the confirmed findings marked `Lint:` (grep each rule's pattern for its "Elsewhere today" count). Then reply in ≤15 lines: the scorecard, the top 5 fixes, the rules to add, and the report path. Offer to turn the top fixes into specs with `/trust-harness:plan`, one spec per fix theme, and to add the rules. Adding a rule follows the build rules, and the rule is proven before it counts: plant one violation, run the step, confirm it fails with the rule's message, then remove the plant. If code elsewhere already breaks it, fix those places in the same change, or add the step with `blocking = false` and say so.

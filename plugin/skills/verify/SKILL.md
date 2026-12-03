@@ -37,16 +37,17 @@ Waiting for subagents: their results arrive by themselves as notifications. Don'
 
 ## 4. Triage
 
-Open the cited lines for every `blocker` and `major` finding and confirm it. Drop what you can't confirm, and count the drops. Don't add findings of your own unless they're blatant. Your job here is to filter, not to do a second review.
+Open the cited lines for every `blocker` and `major` finding and confirm it. Drop what you can't confirm, and count the drops. Don't add findings of your own unless they're blatant. Your job here is to filter, not to do a second review. Add `Lint:` to a confirmed finding the reviewer left unmarked when a linter rule plainly fits it.
 
 A review step that no reviewer lists in `APPLIED` did not run. Report it as NOT RUN. If it is blocking, re-brief one reviewer for just that step.
 
 ## 5. Verdict and report
 
 - Apply the verdict rules in report-format.md, using `verify.fail_on`.
+- Collect `Rules to add` from the confirmed findings marked `Lint:`, as report-format.md describes. Grep each rule's pattern across the repository for its "Elsewhere today" count.
 - Write `.harness/reports/<yyyy-mm-dd>-<slug>-verify.md`, with the `STATE` from scope in its header. Never overwrite a report: if the name is taken, add `-2`, `-3`, and so on. The newest report is the one with the highest suffix.
 - Update the spec: tick the AC boxes that passed, and set `status: verified` (PASS) or `failed` (FAIL); leave it `in-progress` for INCOMPLETE. Fire tracker event `verify` when `tracker.kind = "mcp"`.
 
 ## 6. Reply
 
-In ≤12 lines: the verdict, the AC counts (pass/fail/unverified), the gate results, the top 5 confirmed findings, what a person must check by hand, and the report path. Then offer to fix. Fixes go through the build rules. After fixing, verify again on only what failed: `checks --only <ids>`, and the ac-verifier on only the failed ACs. A blocker or major fix also gets a quality reviewer on just the fixed files. Append the result to the report and update its `State:`.
+In ≤12 lines: the verdict, the AC counts (pass/fail/unverified), the gate results, the top 5 confirmed findings, what a person must check by hand, and the report path. Then offer to fix, and, when the report has rules to add, to add them as well. Fixes go through the build rules. Adding a rule follows the build rules, and the rule is proven before it counts: plant one violation, run the step, confirm it fails with the rule's message, then remove the plant. If code elsewhere already breaks it, fix those places in the same change, or add the step with `blocking = false` and say so. After fixing, verify again on only what failed: `checks --only <ids>`, and the ac-verifier on only the failed ACs. A blocker or major fix also gets a quality reviewer on just the fixed files. Append the result to the report and update its `State:`.
