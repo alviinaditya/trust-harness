@@ -1,0 +1,82 @@
+# trust-harness project config.
+# Lives at <repo>/.harness/config.toml and stays out of git by default
+# (/trust-harness:init adds .harness/ to .git/info/exclude).
+# Every key is explained in the plugin's references/config.md.
+
+[project]
+name = "my-project"
+base_branch = "main"                 # verify diffs against the merge-base with this branch
+docs = ["README.md"]                 # project rules every reviewer reads; keep this list short
+ignore = []                          # generated or vendored paths every check skips, e.g. "dist/**"
+
+[conventions]
+# Conventional Commits. Adjust types/scopes to the project's own rules.
+commit_pattern = '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: \S'
+commit_language = "en"               # language commit messages and PR text are written in
+branch_pattern = '^(main|master|develop|(feat|fix|refactor|docs|chore|test|perf|ci)/[a-z0-9._-]+)$'
+rules = """
+Project rules agents must follow while building and reviewing, one per line.
+"""
+
+[naming]
+files = "kebab-case"                 # kebab-case | snake_case | camelCase | PascalCase
+check_dirs = true                    # also check folder names against `files`
+ignore = []                          # paths where names are dictated by a framework
+# rules = [ { glob = "**/*.tsx", style = "PascalCase" } ]   # first match wins over `files`
+
+[git]
+junk_patterns = ["*.log", "*.bak", "*.orig", "*.rej", "*.tmp", "*.swp", ".DS_Store", "Thumbs.db", ".env", ".env.*"]
+allow_patterns = [".env.example", ".env.*.example", "*.lock", "*-lock.json", "*-lock.yaml"]
+secret_ignore = []                   # test fixtures that hold fake keys on purpose, e.g. "**/*.fixtures.*"
+max_file_kb = 500
+max_commit_files = 40
+
+[checks]
+tail_lines = 25                      # failure output lines shown; the full log goes to .harness/logs/
+
+[build]
+commit = "never"                     # never | per-task | ask
+
+[verify]
+fail_on = "major"                    # lowest confirmed finding severity that fails verify: blocker | major | minor
+# How a verifier runs tests without colliding with other verifiers that run at the same time.
+# Each verifier gets a unique {n}. Leave empty when tests share no state.
+isolation = ""                       # e.g. "use TEST_DATABASE_URL=postgres://.../app_test_{n} and drop it afterwards"
+
+[review]
+max_parallel = 3                     # most reviewer subagents started at once
+
+[models]
+reviewer = "sonnet"                  # quality-reviewer subagent
+verifier = "opus"                    # ac-verifier subagent; "inherit" uses the session model
+
+[plan]
+# Checked against every spec: plan keeps the ones that apply to the change and lists the rest as skipped.
+default_acs = [
+  "All blocking verification steps pass.",
+  "New or changed behavior is covered by tests that assert observable results.",
+  "No dead code, debug output, commented-out code, or unused dependencies are added.",
+]
+
+[tracker]
+kind = "local"                       # local | mcp
+instructions = """
+"""
+
+# ---------------------------------------------------------------- steps
+# kind = "command": a shell command, passes on exit 0.
+# kind = "review":  a skill or guide the quality-reviewer applies.
+# kind = "agent":   a subagent started with `prompt`.
+# on    = stages that run it: "build" (after each task), "verify", "audit".
+# paths = globs that trigger it; default every file.
+
+[[step]]
+id = "lint"
+kind = "command"
+run = "npm run lint"
+on = ["build", "verify", "audit"]
+
+[[step]]
+id = "test"
+kind = "command"
+run = "npm test"

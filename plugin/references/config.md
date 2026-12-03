@@ -1,0 +1,142 @@
+# Config reference: `.harness/config.toml`
+
+One file per project, in TOML. `templates/config.toml` is the starting point, and `/trust-harness:init` fills it in. Only `[[step]]` entries are validated strictly. Missing keys fall back to the defaults below.
+
+## Sections
+
+| Key | Default | Meaning |
+|---|---|---|
+| `project.name` | — | Shown in reports. |
+| `project.base_branch` | `"main"` | Verify diffs against the merge-base of HEAD and this branch. |
+| `project.docs` | `[]` | Files with project rules that every reviewer reads (CLAUDE.md, a conventions doc). Keep it short; each file costs tokens per reviewer. |
+| `project.ignore` | `[]` | Generated, vendored, or reference paths that every check and review skips. |
+| `conventions.commit_pattern` | none | Regex every non-merge commit subject must match. |
+| `conventions.commit_language` | `"en"` | Language for commit messages and PR text. Harness files stay in English. |
+| `conventions.branch_pattern` | none | Regex for the current branch and for branches named in merge commits. |
+| `conventions.rules` | `""` | Free-text rules for builders and reviewers, one per line. |
+| `naming.files` | none | Default style for file stems (the part before the first `.`) and, with `check_dirs`, folders. |
+| `naming.rules` | `[]` | `{ glob, style }` overrides; first match wins. |
+| `naming.ignore` | `[]` | Paths whose names a framework dictates (route files, migrations). |
+| `git.junk_patterns` | see template | Tracked files matching these are flagged. |
+| `git.allow_patterns` | see template | Exempt from the junk and size checks. |
+| `git.secret_ignore` | `[]` | Paths exempt from the secret scan, for fixtures with fake keys. Keep it narrow. |
+| `git.max_file_kb` | `500` | Tracked files above this size are flagged. |
+| `git.max_commit_files` | `40` | Non-merge commits touching more files are flagged as too big to review. |
+| (cache) | — | `checks` remembers each passing step per code state (HEAD + uncommitted diff + untracked files) and command, and prints `PASS <id> (cached ...)` instead of rerunning. Failures are never cached. `--no-cache` forces a run. |
+| `checks.tail_lines` | `25` | Lines of failure output printed; the full log goes to `.harness/logs/<id>.log`. |
+| `build.commit` | `"never"` | `never`: leave committing to the user. `per-task`: one commit per finished task, following conventions. `ask`: ask once per build. |
+| `verify.fail_on` | `"major"` | Lowest confirmed finding severity that fails verify. |
+| `verify.isolation` | `""` | How a verifier gets its own test state (database, Redis db) when several run at once. `{n}` is replaced with a per-verifier number. Empty: verifiers that run tests are started one at a time. |
+| `review.max_parallel` | `3` | Upper bound on reviewer subagents started at once. |
+| `models.reviewer` | `"sonnet"` | Model for `quality-reviewer`. |
+| `models.verifier` | `"opus"` | Model for `ac-verifier`; `"inherit"` uses the session's model. |
+| `plan.default_acs` | see template | ACs checked for every spec. Plan keeps those that apply to the change and lists the rest as skipped, with a reason. Phrase them so that applicability is easy to judge. |
+| `tracker.kind` | `"local"` | `local`: specs only. `mcp`: also mirror to a task tracker (below). |
+| `tracker.instructions` | `""` | How to talk to the tracker, in plain English. |
+
+## Steps
+
+Each `[[step]]` is one verification. Adding a tool to the pipeline means adding one block.
+
+| Key | Applies to | Meaning |
+|---|---|---|
+| `id` | all | Unique, kebab-case. Used in logs, reports, and `--only`. |
+| `kind` | all | `command`, `review`, or `agent`. |
+| `on` | all | Stages that run it: `build` (after each task), `verify`, `audit`. Default `["verify", "audit"]`. |
+| `paths` | all | Globs; the step runs only when a changed file matches. Default every file. `*` also crosses `/`. |
+| `blocking` | all | `false` turns failures into warnings. Default `true`. |
+| `run` | command | Shell command, run from the repo root. Passes on exit 0. `{files}` expands to the matching changed files (`.` on a full run). |
+| `timeout` | command | Seconds, default 900. |
+| `skill` | review | Name of an installed skill the reviewer loads, e.g. `vercel-react-best-practices`. |
+| `guide` | review | Path to a markdown guide the reviewer reads, for rules not packaged as a skill. |
+| `focus` | review | One line telling the reviewer what to look for with this skill or guide. |
+| `agent` | agent | Subagent type to start, e.g. a plugin's agent `plugin-name:agent-name`. |
+| `prompt` | agent | Task for that agent. The harness appends the scope (files, base ref) and asks for the finding format. |
+
+Prefer `command` whenever a tool exists. It is the cheapest and most reliable kind. Use `review` for judgment a tool can't make, and `agent` for a specialist with its own instructions.
+
+## Examples
+
+React project: add react-doctor and the React best-practice skill.
+
+```toml
+[[step]]
+id = "react-doctor"
+kind = "command"
+run = "npx -y react-doctor@latest ."      # check the tool's README for current flags
+paths = ["**/*.tsx", "**/*.jsx"]
+
+[[step]]
+id = "react-practices"
+kind = "review"
+skill = "vercel-react-best-practices"
+focus = "re-renders, effects used for derived state, data fetching waterfalls"
+paths = ["**/*.tsx"]
+blocking = false
+```
+
+Fast checks after every build task, on changed files only:
+
+```toml
+[[step]]
+id = "lint"
+kind = "command"
+run = "npx biome check --error-on-warnings {files}"
+on = ["build", "verify", "audit"]
+paths = ["**/*.ts", "**/*.tsx", "**/*.json"]
+```
+
+A team guide that isn't a skill:
+
+```toml
+[[step]]
+id = "api-guidelines"
+kind = "review"
+guide = "docs/api-guidelines.md"
+paths = ["apps/api/**"]
+```
+
+A specialist agent:
+
+```toml
+[[step]]
+id = "security"
+kind = "agent"
+agent = "general-purpose"
+prompt = "Run /security-review on the changes and report only confirmed issues."
+on = ["verify"]
+blocking = false
+```
+
+Go or Python projects only change the commands:
+
+```toml
+[[step]]
+id = "vet"
+kind = "command"
+run = "go vet ./... && staticcheck ./..."
+
+[[step]]
+id = "pytest"
+kind = "command"
+run = "pytest -q"
+```
+
+## Tracker (`tracker.kind = "mcp"`)
+
+The spec file stays the source of truth for verify. The tracker mirrors it at four events. `instructions` says, in plain English, which MCP tools to call at each event. The skills read it and follow it. Example for a kanban board:
+
+```toml
+[tracker]
+kind = "mcp"
+instructions = """
+Board: use the `kanban` MCP server, board "Product".
+plan:         create a card in column "Planned"; title = spec title; description = goal + AC list.
+              Save the card id in the spec frontmatter as tracker_ref.
+build-start:  move the card to "In progress".
+task-done:    tick the matching checklist item on the card.
+verify:       comment the verdict line and report path; move to "Done" on PASS, "Blocked" on FAIL.
+"""
+```
+
+If a tracker call fails, the skill says so once and carries on with the local spec. The tracker is never a reason to stop work.

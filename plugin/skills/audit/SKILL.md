@@ -1,0 +1,47 @@
+---
+name: audit
+description: Audit an existing codebase, or part of one, for tidiness, bloat and over-engineering, best practice, naming, test quality, and git hygiene, and optionally check documented features against derived acceptance criteria. Read-only; writes one graded report. Costs more tokens than verify, so run it on demand.
+disable-model-invocation: true
+argument-hint: "[path] [--with-ac] [--areas N]"
+allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" *)
+---
+
+# trust-harness: audit
+
+Talk to the user in their language. Write every harness file in English. Never modify project files. The only writes go to `.harness/`.
+
+Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's). Formats: `${CLAUDE_PLUGIN_ROOT}/references/report-format.md`. Rubric: `${CLAUDE_PLUGIN_ROOT}/references/rubric.md`. Spec format: `${CLAUDE_PLUGIN_ROOT}/references/spec-template.md`.
+
+## 1. Deterministic pass
+
+Make sure `.harness/config.toml` exists; if not, tell the user to run `/trust-harness:init` and stop. Then run, in parallel: `inventory` (add `--path <path>` when given), `checks --all --on audit`, `git --history 200`, and `naming --all`. Keep the RESULT lines, the WARN headings with counts, and at most 5 examples each.
+
+## 2. Plan the review and confirm the cost
+
+Split the scope into areas from the inventory: module or workspace boundaries first, similar size second, and up to `--areas` (default 6). Skip `project.ignore` paths. Match `review` steps to areas by their `paths`.
+
+If `--with-ac` was given, list the features the docs describe (`project.docs`, plus a docs or kb folder if one exists), at most 10.
+
+Show the plan in ≤8 lines: the areas, the reviewer count, the AC-verifier count, and the review steps. Then ask with AskUserQuestion:
+- **Run as planned**
+- **Quality only**: drop the AC check
+- **Deterministic only**: stop after step 1 and write the report from the scripts alone
+- "Other" lets the user narrow the areas or features.
+
+## 3. Review areas
+
+Start one `trust-harness:quality-reviewer` per area, all in one message, with `model` set to `models.reviewer`. Start at most `review.max_parallel` × 2 at once; batch the rest. The brief: mode `audit`, the area's paths, its longest files and hotspots from the inventory, the rubric path, `conventions.rules`, the `project.docs` paths, its review steps (ids and the source paths printed by `scope --all --on audit`), and "flag likely duplication with other areas as B3 (unconfirmed)".
+
+## 4. Acceptance criteria (if chosen)
+
+Start `trust-harness:ac-verifier` subagents in one message, 2-3 features each, after the step-1 test run has finished, so they don't share test databases with it. If `verify.isolation` is set, give each verifier that recipe with its own `{n}`. If it's empty and the project's tests use a shared database, start the verifiers one at a time. The brief: mode `derive`, each feature's doc path and code paths (found with an `Explore` subagent if unknown), the spec template path, and the step-1 RESULT lines. Each verifier derives 3-6 ACs per feature from what the doc promises and verifies them, so every doc is read once. From the replies, write one `.harness/specs/audit-<feature-slug>.md` per feature with `status: derived`, ticking the ACs that passed.
+
+## 5. Triage
+
+Confirm every `blocker` and `major` by opening the cited lines. With more than 15 to confirm, give the batch to one `quality-reviewer` with the brief "Confirm or reject each finding below by reading the code; reply `CONFIRMED`/`REJECTED <reason>` per line." Resolve the cross-area B3 candidates by grep. Drop what isn't confirmed, and count the drops.
+
+A review step that no reviewer lists in `APPLIED` did not run. Report it as NOT RUN in the scorecard notes.
+
+## 6. Report
+
+Write `.harness/reports/<yyyy-mm-dd>-audit.md` in the audit format: grades follow the rules there, top fixes are ordered by value ÷ effort, and every claim carries its evidence. Then reply in ≤15 lines: the scorecard, the top 5 fixes, and the report path. Offer to turn the top fixes into specs with `/trust-harness:plan`, one spec per fix theme.

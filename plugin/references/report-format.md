@@ -1,0 +1,108 @@
+# Report formats
+
+Short, fixed formats. Agents produce them, and both people and later agents read them, so the shapes stay stable.
+
+## Finding line (reviewers)
+
+```
+- [<severity>] <category>/<rule> <path>:<line> — <problem>. Fix: <smallest fix>.
+```
+
+Example:
+
+```
+- [major] bloat/B1 src/billing/invoice-factory.ts:12 — InvoiceFactory has one caller and only calls `new Invoice()`. Fix: inline it at src/billing/create-invoice.ts:40 and delete the file.
+```
+
+A reviewer's whole reply is:
+
+```
+SCOPE <what was reviewed, one line>
+APPLIED <review step ids applied, or "none">
+FINDINGS <n>
+<finding lines, most severe first>
+NOTES <optional, ≤3 lines: patterns across findings, things not reviewed and why>
+```
+
+## AC verdict line (ac-verifier)
+
+```
+- AC-<n> <PASS|FAIL|UNVERIFIED> — <evidence>.
+```
+
+Evidence is one of:
+- a test: `test <file>::<test name> passed; asserts <what>`
+- a command: `` `<command>` exit 0; output shows <what> ``
+- code: `<path>:<line> <how the code meets or misses it>` (only for ACs with method `review`)
+- for UNVERIFIED: `needs human: <exact steps to check>` or `blocked: <why>`
+
+## Verify report: `.harness/reports/<yyyy-mm-dd>-<slug>-verify.md`
+
+```markdown
+# Verify: <spec title or branch>
+
+Verdict: **PASS | FAIL | INCOMPLETE** · Base: `<ref>` · Head: `<short sha>` · Date: <yyyy-mm-dd>
+Spec: `.harness/specs/<file>.md` (or "none")
+
+## Acceptance criteria
+| AC | Verdict | Evidence |
+|---|---|---|
+
+## Gates
+<harness checks / git / naming RESULT lines, one per gate, plus failing step names>
+<review steps: applied, or NOT RUN (missing from a reviewer's APPLIED line)>
+
+## Findings (confirmed)
+<finding lines, most severe first; "None." when empty>
+
+Dropped as unconfirmed: <n>
+
+## Next steps
+<numbered, smallest first; what makes the verdict PASS>
+```
+
+Verdict rules:
+- **FAIL** when a blocking command step failed, an AC is FAIL, or a confirmed finding is at or above config `verify.fail_on`.
+- **INCOMPLETE** when nothing fails but at least one AC is UNVERIFIED.
+- **PASS** otherwise.
+
+## Audit report: `.harness/reports/<yyyy-mm-dd>-audit.md`
+
+```markdown
+# Audit: <project> (<scope>)
+
+Date: <yyyy-mm-dd> · Commit: `<short sha>` · Areas: <n> · Reviewers: <n> · Mode: <quality | quality + AC>
+
+## Scorecard
+| Question | Grade | Why (one line, with counts) |
+|---|---|---|
+| Is the code tidy? | | tidy findings |
+| Is it free of bloat and over-engineering? | | bloat findings |
+| Does it follow best practice? | | practice findings + stack review steps |
+| Does it follow naming conventions? | | naming findings + `harness.py naming` |
+| Are the tests trustworthy? | | tests findings + test step result |
+| Do features meet their acceptance criteria? | | AC verdicts, or "not run" |
+| Is the git repository tidy? | | `harness.py git` |
+| Do the automated checks pass? | | `harness.py checks` |
+
+## Top fixes
+<≤10 numbered items, ordered by value ÷ effort, each citing finding ids or paths>
+
+## Findings by area
+### <area>
+<confirmed finding lines>
+
+## Acceptance criteria (if run)
+<per feature: AC table as in the verify report>
+
+## Raw gate output
+<the RESULT lines and WARN headings from the scripts, not full logs>
+```
+
+Grade per question, from confirmed findings only:
+- **A**: no blocker, at most 2 major.
+- **B**: no blocker, 3 to 6 major.
+- **C**: 1 blocker, or more than 6 major.
+- **D**: 2 or more blockers.
+- For the AC question, over all verified ACs: **A** = no FAIL and at most 10% UNVERIFIED; **B** = FAIL at most 5% or UNVERIFIED at most 25%; **C** = FAIL at most 15%; **D** = more. Say how many features were sampled out of how many the docs describe.
+- For gate questions (git, checks), after triage: **A** = PASS; **B** = warnings of 1-2 kinds; **C** = warnings of 3 or more kinds; **D** = a blocking step failed or a secret was confirmed. A false positive dropped in triage doesn't count.

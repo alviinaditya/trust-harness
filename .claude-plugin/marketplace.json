@@ -1,0 +1,14 @@
+{
+  "name": "owsem.id",
+  "description": "owsem.id plugin marketplace.",
+  "owner": {
+    "name": "owsem.id"
+  },
+  "plugins": [
+    {
+      "name": "trust-harness",
+      "source": "./plugin",
+      "description": "Plan, build, and verify features against acceptance criteria."
+    }
+  ]
+}

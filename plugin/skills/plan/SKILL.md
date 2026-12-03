@@ -1,0 +1,46 @@
+---
+name: plan
+description: Plan a feature or non-trivial change before any code is written. Restates the goal, proposes the smallest design, splits it into verifiable tasks, and drafts acceptance criteria that the user picks from or extends. Writes .harness/specs/<date>-<slug>.md. Use when the user asks to plan, design, scope, or start a new feature.
+argument-hint: "<what to build>"
+allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" *)
+---
+
+# trust-harness: plan
+
+Talk to the user in their language. Write every harness file in English. Don't write production code in this skill.
+
+Spec format: `${CLAUDE_PLUGIN_ROOT}/references/spec-template.md`. Read it before drafting.
+
+Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's).
+
+## 1. Load context, cheaply
+
+- Read `.harness/config.toml`. If it's missing, tell the user to run `/trust-harness:init` and stop.
+- Read `conventions.rules` and only the `project.docs` that bear on this feature.
+- Find the code the feature touches. If that takes more than ~5 file reads, start an `Explore` subagent and ask for paths plus a 10-line summary of how the area works, not file contents.
+
+## 2. Restate
+
+Tell the user the goal in 1-2 sentences, and the smallest change that meets it. If an ambiguity would change the design, ask now (AskUserQuestion, ≤3 questions). Otherwise state your assumption and go on.
+
+## 3. Draft
+
+Follow the spec template:
+- **Approach**: the smallest design that works. Reuse existing modules and patterns. Name what gets simpler or deleted, not only what gets added. No speculative abstractions, options, or extension points.
+- **Tasks**: ordered and small. Each ends in a check that can be run.
+- **ACs**: observable behavior, one per AC, each with a method (`test`, `command`, `review`, `manual`) and a `how`. Cover the error and edge cases that matter.
+- **Default ACs**: judge each of `plan.default_acs` against what this change touches. Keep the ones that apply, with `source: default`. Skip the rest yourself and name them in one line with the reason, for example `Skipped defaults: tests cover behavior, locale text (KB-only change)`. Never offer the user an AC you would advise dropping.
+
+## 4. The user chooses the ACs
+
+Use AskUserQuestion with `multiSelect: true`. Put up to 4 ACs in each question and use up to 4 questions per call. Label each option `AC-n <3-word gist>`, and put the full AC and its method in the description. Say in the question text that unselected ACs are dropped and that "Other" adds the user's own. Put the skipped-defaults line in the question text too, so the user can bring one back through "Other".
+
+- Rewrite every user-added AC into the same format, give it a method, mark it `source: user`, and number it after the others.
+- More than 16 candidate ACs means the feature is too big. Propose a split into smaller specs instead of asking.
+- If the user drops an AC you consider essential, such as an error path that would lose data, say why in one line, once. The user decides.
+
+## 5. Write and hand off
+
+- Write `.harness/specs/<yyyy-mm-dd>-<slug>.md` with `status: approved` and `base:` set to the current branch.
+- If `tracker.kind = "mcp"`, follow `tracker.instructions` for the `plan` event and store the returned id as `tracker_ref`. If the tracker fails, say so in one line and carry on.
+- Reply in ≤15 lines: the goal, the tasks (one line each), the chosen ACs (ids and gists), and the spec path. Ask whether to start `/trust-harness:build`.
