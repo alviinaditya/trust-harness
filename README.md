@@ -89,6 +89,123 @@ Step kinds:
 
 See [plugin/references/config.md](plugin/references/config.md) for every key, more examples (Go, Python, security), and how to mirror specs to an MCP task tracker such as a kanban board.
 
+## Stronger evidence: property tests and formal verification
+
+Example tests check the inputs someone thought of, and reviewers read the code. For code where a bug is expensive (money, balances, order or provisioning state, locking, retries), you can ask for more:
+
+| Level | What it shows | Cost | Use it for |
+|---|---|---|---|
+| Example tests | The cases you wrote work | Low | Everything |
+| Property-based tests | A rule holds for thousands of generated inputs; a failure comes with the smallest input that breaks it | Low | Calculations, parsers, invariants |
+| Formal verification | A machine-checked proof that the code meets its spec for **every** input | High | A small critical core |
+| Model checking (TLA+) | A design holds in every ordering of events: concurrency, crashes, retries | Medium | Distributed or concurrent flows, before the code exists |
+
+All of them plug in as ordinary `command` steps, so the harness needs no change. Pass/fail comes from a tool, not from a model's opinion.
+
+### 1. Start with property-based tests
+
+Write a rule that must always be true, not one example. JavaScript with [fast-check](https://fast-check.dev):
+
+```js
+import test from "node:test";
+import assert from "node:assert/strict";
+import fc from "fast-check";
+import { splitAmount } from "../src/billing.js";
+
+test("split parts always add up to the total", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 0, max: 1e9 }), fc.integer({ min: 1, max: 100 }), (total, n) => {
+      const parts = splitAmount(total, n);
+      assert.equal(parts.length, n);
+      assert.equal(parts.reduce((a, b) => a + b, 0), total);
+      assert.ok(Math.max(...parts) - Math.min(...parts) <= 1);
+    }),
+  );
+});
+```
+
+An implementation that rounds (`Math.round(total / n)` for every part) fails at once with `Counterexample: [1,2]`: 1 split two ways becomes 1 + 1. These tests run in your existing `test` step. In Python, use [Hypothesis](https://hypothesis.readthedocs.io) (`@given(st.integers(), ...)`); in Go, `testing/quick` or [rapid](https://github.com/flyingmutant/rapid).
+
+In `/trust-harness:plan`, state the rule as an AC, for example: `AC-4: split parts always sum to the total, for any total and part count — test (property test)`.
+
+### 2. Prove the critical core
+
+Formal verification proves that code matches a written spec. With [Dafny](https://dafny.org), the spec is the `ensures` lines, and `dafny verify` proves them for every input without running the code:
+
+```dafny
+method Max(a: int, b: int) returns (m: int)
+  ensures m >= a && m >= b
+  ensures m == a || m == b
+{
+  if a > b { m := a; } else { m := b; }
+}
+```
+
+`dafny verify` exits 0 when every rule is proven. If the body is changed to `m := a;`, it exits non-zero and points at `ensures m >= a && m >= b`.
+
+Dafny compiles proven code to JavaScript, Python, Go, Java, or C#, so the core can live inside an ordinary project (`dafny build --target:js`; the JavaScript output needs the `bignumber.js` package). Add it as a step:
+
+```toml
+[[step]]
+id = "proofs"
+kind = "command"
+run = "dafny verify core/billing.dfy"
+paths = ["core/**"]
+```
+
+Tools by stack: Dafny (compiles to the languages above), [Verus](https://github.com/verus-lang/verus) and [Kani](https://github.com/model-checking/kani) (Rust), [Frama-C](https://frama-c.com) (C), [SPARK](https://www.adacore.com/about-spark) (Ada), [Lean](https://lean-lang.org) (general proofs). For a design rather than code, write a [TLA+](https://lamport.azurewebsites.net/tla/tla.html) spec and run its model checker, TLC, as a step: `java -jar tools/tla2tools.jar -config specs/Wallet.cfg specs/Wallet.tla`. TLC exits non-zero when it finds a violation and prints the steps that lead to it.
+
+<details>
+<summary>Example: two payments race on one balance</summary>
+
+```tla
+---- MODULE Wallet ----
+EXTENDS Integers
+VARIABLES balance, pc, seen
+Procs == {1, 2}
+Init == balance = 10 /\ pc = [p \in Procs |-> "check"] /\ seen = [p \in Procs |-> 0]
+\* Each request reads the balance, then pays 7 later if what it read was enough.
+Check(p) == /\ pc[p] = "check" /\ seen' = [seen EXCEPT ![p] = balance]
+            /\ pc' = [pc EXCEPT ![p] = "pay"] /\ UNCHANGED balance
+Pay(p) == /\ pc[p] = "pay" /\ pc' = [pc EXCEPT ![p] = "done"] /\ UNCHANGED seen
+          /\ balance' = IF seen[p] >= 7 THEN balance - 7 ELSE balance
+Next == \E p \in Procs : Check(p) \/ Pay(p)
+NonNegative == balance >= 0
+====
+```
+
+`Wallet.cfg`:
+
+```
+INIT Init
+NEXT Next
+INVARIANT NonNegative
+CHECK_DEADLOCK FALSE
+```
+
+TLC reports `Invariant NonNegative is violated` and exits 12: both requests read a balance of 10, both pay, and the balance ends at -4. Checking the current balance when paying (`IF balance >= 7`), as a database row lock would, makes it pass.
+
+</details>
+
+### 3. Guard the proof itself
+
+A passing proof only means the code matches the spec. Two things keep that meaningful:
+
+- **You approve the spec.** Put each `ensures` rule or TLA+ invariant in the plan as an AC, so you read it before anything is built. A wrong spec proves the wrong thing.
+- **Block escape hatches.** Agents under pressure can "prove" anything with an assumption. Fail the build when one appears:
+
+  ```toml
+  [[step]]
+  id = "no-proof-escapes"
+  kind = "command"
+  run = '''! grep -rnE "assume|\{:axiom\}|\{:verify false\}|allow-warnings" core/'''
+  paths = ["core/**"]
+  ```
+
+  The words to block per tool: Dafny `{:axiom}` (an `assume {:axiom}` lets wrong code verify with exit 0) and `--allow-warnings` (without it, a bare `assume` or `{:verify false}` already fails); Lean `sorry`, `axiom`; Verus `assume(`, `admit(`, `external_body`.
+
+Keep the proven part small. Proofs cost several times the code they cover, so use them where a bug is expensive and let tests and review cover the rest.
+
 ## Token and time economy
 
 AI help is only worth it if it is faster than doing the work by hand, so the harness spends wall-clock time as carefully as tokens.
