@@ -112,6 +112,30 @@ Date: <yyyy-mm-dd> · Commit: `<short sha>` · Areas: <n> · Reviewers: <n> · M
 <the RESULT lines and WARN headings from the scripts, not full logs>
 ```
 
+## Context audit report: `.harness/reports/<yyyy-mm-dd>-audit-context.md`
+
+```markdown
+# Context audit: <project>
+
+Date: <yyyy-mm-dd> · Reviewers: <n>
+
+## Budget
+| Class | Files | Tokens now | Tokens after fixes |
+|---|---|---|---|
+| Always (every session) | | | |
+| Per agent (project.docs) | | | |
+| Per review (guides) | | | |
+
+## Findings
+<confirmed context/C1-C5 finding lines, most tokens first>
+
+## Rules to add
+<from C3 findings, as below>
+
+## Kept
+<one line: how many rules passed as judgment calls, and in which files>
+```
+
 ## Rules to add
 
 A finding fixed once comes back with the next change; a lint rule stops it for good, at no token cost, at the line where it happens. This section lists the rules that would have caught confirmed findings:

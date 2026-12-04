@@ -2,7 +2,7 @@
 name: audit
 description: Audit an existing codebase, or part of one, for tidiness, bloat and over-engineering, best practice, naming, test quality, and git hygiene, and optionally check documented features against derived acceptance criteria. Read-only; writes one graded report. Costs more tokens than verify, so run it on demand.
 disable-model-invocation: true
-argument-hint: "[path] [--with-ac] [--areas N]"
+argument-hint: "[path] [--with-ac] [--areas N] [--context]"
 allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" *)
 ---
 
@@ -13,6 +13,13 @@ Talk to the user in their language. Write every harness file in English. Never m
 Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's).
 
 Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPACE <path>` line rather than `WORKSPACE none`, the repos are separate git repos under one workspace: also follow `${CLAUDE_PLUGIN_ROOT}/references/workspace.md` (its "Per skill" entry for this skill), which says where specs, reports, and configs live and how to pass `--repo`. Formats: `${CLAUDE_PLUGIN_ROOT}/references/report-format.md`. Rubric: `${CLAUDE_PLUGIN_ROOT}/references/rubric.md`. Spec format: `${CLAUDE_PLUGIN_ROOT}/references/spec-template.md`.
+
+## Context audit (`--context`)
+
+Audits the text agents read instead of the code, so the context window only carries what checks can't enforce. Replaces steps 1-5:
+1. Run `harness.py context`. Its ALWAYS, PER AGENT, and PER REVIEW files are the scope; ON DEMAND files and third-party skills are out of scope unless the user names them.
+2. Start one `trust-harness:quality-reviewer` (mode `context`, `model` = `models.reviewer`) with those file paths, the rubric path, and the checks that run: the config's command steps and the linter config files they use. One reviewer sees every file, so it catches repeats across files; split across up to `review.max_parallel` reviewers only above ~30k tokens of scope: splitting a small scope costs more and finds less.
+3. Triage as in step 5, but confirm by reading the cited lines; run a tool only for a finding that says a check fails or misses a case, then write the report to the path `harness.py report-path --kind audit --label context` prints, in the context audit format. Reply in ≤12 lines: tokens now per class, tokens the fixes remove, the top findings, the rules to add, and the report path. Offer to apply the fixes through the build rules: delete or shrink the prose, and add each rule only after a planted violation proves it.
 
 ## 1. Deterministic pass
 

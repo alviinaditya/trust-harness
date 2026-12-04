@@ -25,12 +25,14 @@ It works with any tech stack. The stack-specific parts (linters, test runners, b
 /trust-harness:build [spec]         builder subagents per task (parallel when split), fast checks per batch
 /trust-harness:verify [spec]        gates → independent reviewers → AC verdicts → report
 /trust-harness:audit [path]         the same lenses over existing code; graded report
+/trust-harness:audit --context      the text agents read: what to delete, enforce, or keep
 ```
 
 1. **Plan.** The agent restates the goal, proposes the smallest design, and drafts acceptance criteria (ACs). Each AC names how it is checked: `test`, `command`, `review`, or `manual`. One click accepts them all; "Choose which to keep" lets you tick the ones you want, and you can type your own. The result is a spec in `.harness/specs/`.
 2. **Build.** The session orchestrates and `builder` subagents write the code. There is one builder per task. A large task is split into builders that own disjoint files and run in parallel. After each batch, the session runs the steps marked `on = ["build"]` once, sends failures back to a fresh builder, and commits per the project's policy. Nobody passes a check by skipping tests or disabling lint rules.
 3. **Verify.** Scripts run the gates first. Then fresh subagents that didn't write the code review the diff against the rubric and your registered skills, and the AC verifier decides each AC with evidence. The main agent re-reads every serious finding before it reports it. The verdict is PASS, FAIL, or INCOMPLETE; UNVERIFIED never counts as a pass. Findings a linter could catch come with a "Rules to add" list, so a mistake is fixed once and then blocked for good.
 4. **Audit.** For code that already exists: the same lenses, split across areas, with ACs optionally derived from your docs. The report grades each question A to D.
+5. **Context audit** (`/trust-harness:audit --context`). For the text agents read: CLAUDE.md, rules, `project.docs`, guides. `harness.py context` measures it by when it loads (every session, every agent brief, per review, on demand). A reviewer then sorts each rule: restates the code, already enforced by a check, enforceable (a lint rule to add), stale, or generic. Only judgment calls stay as prose. On the sample monorepo it found ~35% of the per-agent text removable, plus a lint rule that blocked imports the docs allowed. It takes about 12 minutes, so run it monthly or after docs grow, not per change.
 
 ## Install
 
@@ -272,7 +274,7 @@ plugin/
   agents/builder.md                  writes one unit of work within the files it owns
   agents/quality-reviewer.md         read-only reviewer, compact findings
   agents/ac-verifier.md              skeptical AC judge
-  scripts/harness.py                 scope, checks, git, naming, inventory, where, workspace, spec-check, report-path
+  scripts/harness.py                 scope, checks, git, naming, inventory, where, workspace, spec-check, report-path, context
   references/                        rubric, config, spec template, report formats
   templates/config.toml
 tests/test_harness.py                behavior tests for harness.py (throwaway git repos)

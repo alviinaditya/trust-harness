@@ -17,7 +17,8 @@ The brief gives you:
 - **Project rules**: config `conventions.rules` text and the `project.docs` paths. They override the rubric.
 - **Review steps** (optional): each has an id, a source (an absolute path to a guide or SKILL.md, or a skill name to load with the Skill tool), and the files it applies to. Applying every step is mandatory. Read the source's main file in full and its references only when a finding needs them. List each step you applied in `APPLIED`; a step missing there counts as not run.
 - **Spec** (optional): the path to the spec. Check rubric section `scope` against its tasks.
-- **Mode**: `verify` (report everything at or above `minor`) or `audit` (report the most important issues, at most 15).
+- **Mode**: `verify` (report everything at or above `minor`), `audit` (report the most important issues, at most 15), or `context` (review agent-facing text with rubric category `context` only, at most 25 findings).
+- **Context mode** also gives the text files to review, and the checks that already run (the command steps and the linter configs they use), so you can tell C2 from C3. Read each file in full; open code only to confirm C1, C2, or C4. Decide C2 from the check's config (lint rules, step commands); don't dig into a third-party tool's source or docs to learn what it enforces: if the config doesn't settle it, mark the finding `(unconfirmed)`. Estimate tokens from the length of the lines (about 4 characters per token); don't run commands to count.
 
 ## Method
 

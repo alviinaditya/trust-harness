@@ -63,6 +63,15 @@ Each finding names one category. The rule ids (`T1`, `B2`, ...) go in the findin
 - **D2** No markdown nobody asked for: summary, changelog, "implementation notes", plan, or recap files, and doc sections that restate the code or the diff. Docs say how the system works now; history lives in git and the specs. Fix: delete it, or fold its one useful sentence into an existing doc.
 - **D3** Doc edits are proportional: change the sentences that became wrong. Rewriting, padding, or restructuring a doc the task didn't ask for is a finding.
 
+### `context`: agent-facing text (context audits only)
+Applies to the text agents read: CLAUDE.md and its imports, `.claude/rules`, `project.docs`, review guides. Each finding is one claim (a rule or statement) in that text; end it with `(~<n> tokens)`, the size of the text the fix removes. `major` for text loaded in every session or every agent brief, `minor` for on-demand text.
+- **C1** Restates what the code, types, config, or a command already say: a file tree, a list of functions or scripts, a command's flags. Fix: delete it.
+- **C2** Already enforced by a check that runs: a lint rule, a type, a test, or a harness step. Cite the check. Fix: delete it, or leave a one-line pointer to the check.
+- **C3** Mechanically enforceable but not enforced. Mark it `Lint:` with the rule. Fix: add the rule, then delete the prose.
+- **C4** Contradicts the code or config today. Fix: correct it in place, or delete it.
+- **C5** Generic advice a capable model follows anyway ("write clean code", "handle errors"), or the same rule in several files. Fix: delete it, or keep one copy.
+- A rule that only judgment can apply, and that is stated once and briefly, passes. Don't report it.
+
 ### `scope`: only when a spec is given
 - **S1** Every changed file serves a task or AC in the spec. Unplanned changes are a finding (scope creep).
 - **S2** Every task in the spec is done; nothing was silently dropped.
