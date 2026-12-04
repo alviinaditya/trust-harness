@@ -43,6 +43,7 @@ instructions = """
 """
 
 # Cross-repo checks: run from this folder with `harness.py checks --workspace`.
+# They are never cached: keep slow ones (end-to-end suites) on ["verify"] only.
 # [[step]]
 # id = "contracts"
 # kind = "command"

@@ -90,7 +90,7 @@ Step kinds:
 - `review`: a skill or markdown guide that the reviewer subagent applies to the files the step matches.
 - `agent`: a specialist subagent with its own prompt.
 
-See [plugin/references/config.md](plugin/references/config.md) for every key, more examples (Go, Python, security), and how to mirror specs to a task tracker. Any tracker with an MCP server works (Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo): the plugin has no tracker-specific code, only plain-English `instructions` per event, which init can draft from the connected server's tools.
+See [plugin/references/config.md](plugin/references/config.md) for every key, more examples (Go, Python, security), and how to mirror specs to a task tracker. Any tracker with an MCP server works (Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo): the plugin has no tracker-specific code, only plain-English `instructions` per event, which init can draft from the connected server's tools. `/trust-harness:plan CLO-7` plans from an existing card, `/trust-harness:build CLO-7` finds its spec, and an optional `build-gate` makes build wait until someone moves the card to a ready column.
 
 ## Multi-repo workspaces
 

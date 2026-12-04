@@ -126,7 +126,7 @@ run = "pytest -q"
 
 ## Tracker (`tracker.kind = "mcp"`)
 
-The spec file stays the source of truth for verify. The tracker mirrors it at four events: `plan`, `build-start`, `task-done`, `verify`. `instructions` says, in plain English, which MCP tools to call at each event, and the skills follow it. The plugin has no code for any particular tracker: any board or issue tracker with an MCP server works (Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo), and switching trackers means rewriting `instructions`. `/trust-harness:init` can write them for you from the tools of a connected tracker server. The examples below are recipes, not defaults.
+The spec file stays the source of truth for verify. The tracker mirrors it at four events: `plan`, `build-start`, `task-done`, `verify`. Two more are optional: `build-gate` (build runs it first; it reads the card and says GO or STOP, for a team that only builds cards someone moved to a ready column) and `link` (plan runs it instead of `plan` when the user starts from an existing card). `instructions` says, in plain English, which MCP tools to call at each event, and the skills follow it. The plugin has no code for any particular tracker: any board or issue tracker with an MCP server works (Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo), and switching trackers means rewriting `instructions`. `/trust-harness:init` can write them for you from the tools of a connected tracker server. The examples below are recipes, not defaults.
 
 Generic kanban board:
 
@@ -150,11 +150,13 @@ verify:       comment the verdict line and report path; move to "Done" on PASS, 
 kind = "mcp"
 instructions = """
 Kaneo MCP server `kaneo`. workspaceId <ws-id>, projectId <project-id>.
-Column slugs (from list_project_columns): todo=<slug>, doing=<slug>, review=<slug>, done=<slug>.
+Column slugs (from list_project_columns): backlog=<slug>, todo=<slug>, doing=<slug>, review=<slug>, done=<slug>.
 Repo labels: gateway=<label-id>, agent=<label-id>, ...
 plan:         create_task (projectId, title = spec title, description = goal + AC list, priority medium,
-              status <todo slug>); attach_label_to_task for each repo in the spec's repos.
+              status <backlog slug>); attach_label_to_task for each repo in the spec's repos.
               Save the task id in the spec frontmatter as tracker_ref.
+link:         create_task_comment "Spec: <spec path>" plus the AC list; attach the repo labels.
+build-gate:   <read tool> tracker_ref. GO if its status is <todo slug> or <doing slug>; otherwise STOP.
 build-start:  update_task_status <doing slug>.
 task-done:    create_task_comment "[<repo>] T<n> done: <task text>".
 verify:       create_task_comment with the verdict line and report path;
@@ -162,7 +164,7 @@ verify:       create_task_comment with the verdict line and report path;
 """
 ```
 
-If a tracker call fails, the skill says so once and carries on with the local spec. The tracker is never a reason to stop work.
+If a tracker call fails, the skill says so once and carries on with the local spec. The tracker is never a reason to stop work, except `build-gate`: its STOP ends the build before anything changes, and when the gate can't be read (no `tracker_ref`, tool error) build asks the user, with "Don't build" recommended.
 
 ## Workspace mode
 

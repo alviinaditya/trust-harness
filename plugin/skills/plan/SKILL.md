@@ -1,7 +1,7 @@
 ---
 name: plan
 description: Plan a feature or non-trivial change before any code is written. Restates the goal, proposes the smallest design, splits it into verifiable tasks, and drafts acceptance criteria that the user picks from or extends. Writes .harness/specs/<date>-<slug>.md. Use when the user asks to plan, design, scope, or start a new feature.
-argument-hint: "<what to build>"
+argument-hint: "<what to build, or a tracker card id>"
 allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" *)
 ---
 
@@ -18,6 +18,7 @@ Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPA
 ## 1. Load context, cheaply
 
 - Read `.harness/config.toml`. If it's missing, tell the user to run `/trust-harness:init` and stop.
+- If the argument is a card id of the tracker (`tracker.kind = "mcp"`), read the card with the tracker's read tool; its title and description are the feature request.
 - Read `conventions.rules` and only the `project.docs` that bear on this feature.
 - Find the code the feature touches. If that takes more than ~5 file reads, start an `Explore` subagent and ask for paths plus a 10-line summary of how the area works, not file contents.
 
@@ -48,5 +49,5 @@ A tick always means "keep". Ask in two steps, so agreeing with the plan takes on
 ## 5. Write and hand off
 
 - Write `.harness/specs/<yyyy-mm-dd>-<slug>.md` with `status: approved` and `base:` set to the current branch. Run `harness.py spec-check <spec>` and fix what it prints until it passes.
-- If `tracker.kind = "mcp"`, follow `tracker.instructions` for the `plan` event and store the returned id as `tracker_ref`. If the tracker fails, say so in one line and carry on.
+- If `tracker.kind = "mcp"`, follow `tracker.instructions` for the `plan` event and store the returned id as `tracker_ref`. If the plan started from an existing card, set `tracker_ref` to that card's id instead, create no card, and run the `link` event if the instructions define one. If the tracker fails, say so in one line and carry on.
 - Reply in ≤15 lines: the goal, the tasks (one line each), the chosen ACs (ids and gists), and the spec path. Ask whether to start `/trust-harness:build`.

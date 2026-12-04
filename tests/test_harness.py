@@ -332,6 +332,16 @@ class HarnessTest(unittest.TestCase):
         for problem in ("status 'done'", "no 'Docs:' line", "AC-1: method must be", "AC-1: source must be", "AC-1 appears twice"):
             self.assertIn(problem, out)
 
+    def test_a_spec_is_found_by_slug_or_tracker_card(self):
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC.replace("base: main", "base: main\ntracker_ref: CLO-7"))
+        self.write(".harness/specs/2026-01-02-other.md", self.SPEC.replace("base: main", "base: main\ntracker_ref: CLO-17"))
+        for arg in ("thing", "CLO-7", "clo-7"):
+            code, out = self.run_cli("spec-check", arg)
+            self.assertIn("2026-01-01-thing.md", out, arg)
+        code, out = self.run_cli("spec-check", "CLO-1")
+        self.assertNotEqual(code, 0)
+        self.assertIn("spec not found", out)
+
     def test_scope_says_verified_only_for_a_pass_report_at_the_same_state(self):
         self.write(".harness/specs/2026-01-01-thing.md", self.SPEC)
         self.write("src/app.py", "x = 1\n")

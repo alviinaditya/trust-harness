@@ -402,9 +402,18 @@ def find_spec(root: Path, spec: str) -> Path:
     candidates = [Path(spec), Path.cwd() / spec, root / spec,
                   harness_dir(root) / "specs" / Path(spec).name, harness_home(root) / "specs" / Path(spec).name]
     path = next((c for c in candidates if c.is_file()), None)
-    if not path:
+    if path:
+        return path
+    # Not a path: a slug (`thing` for 2026-01-01-thing.md) or a tracker card id (`tracker_ref: CLO-7`).
+    specs = sorted({p for d in (harness_dir(root), harness_home(root)) for p in (d / "specs").glob("*.md")})
+    ref = re.compile(rf"^tracker_ref:\s*['\"]?{re.escape(spec)}['\"]?\s*$", re.M | re.I)
+    matches = [p for p in specs if spec_slug(p) == spec] or [
+        p for p in specs if ref.search(frontmatter(p.read_text(encoding="utf-8")))]
+    if len(matches) > 1:
+        die(f"{spec} matches several specs: " + ", ".join(p.name for p in matches))
+    if not matches:
         die(f"spec not found: {spec}")
-    return path
+    return matches[0]
 
 
 def spec_slug(spec: Path) -> str:
