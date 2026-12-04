@@ -243,10 +243,11 @@ AI help is only worth it if it is faster than doing the work by hand, so the har
   | `ac-verifier` | Opus | Gives the final PASS/FAIL; no stage after it. |
 - **Scoped steps.** `paths` keeps a React skill from loading for a SQL migration. `{files}` lets a linter run on only the changed files.
 - **Reruns are partial.** After a fix, only the failed steps and ACs run again. A step that already passed on exactly the same code is reported as `PASS (cached)` instead of running again (`--no-cache` forces it).
-- **Unchanged code is not verified twice.** `scope` prints a `STATE` fingerprint of the code, the harness config, and the spec's criteria, and each verify report records it. When the last PASS report has the same state, verify answers from that report in seconds (`--force` reruns it).
+- **Unchanged code is not verified twice.** `scope` prints a `STATE` fingerprint of the code, the harness config, and the spec's criteria, and each verify report records it. When the last PASS report has the same state, `scope` prints `VERIFIED <report>` and verify answers from it in seconds (`--force` reruns it).
 - **Slow steps don't block judgment.** The quality reviewer starts in the same message as the gates, so a long test suite and the review run side by side. Builders and reviewers of one batch run in parallel.
 - **Waiting is event-driven.** Skills wait for subagent notifications and never set timers, so a session ends as soon as its work does.
 - **Findings become rules.** When a reviewer's finding is a pattern a linter can match (an import, a call, a literal), the report proposes the rule, with a message that says the fix. Once added and proven with a planted violation, that mistake costs no review tokens again.
+- **Procedures are code, not prose.** Report names, the already-verified check, spec format (`spec-check`), and new markdown files (`NEW MARKDOWN` in `scope`) are decided by the CLI, so skills stay short and the model doesn't re-derive them each run.
 - **No always-on hooks** and no context injected into every turn. Skills load only when invoked.
 - **Proof that review steps ran.** Reviewers must list the steps they applied (`APPLIED`), and a missing step is reported as NOT RUN, never as a pass.
 - **Audit asks before it spends.** It shows the reviewer count and lets you narrow the scope first.
@@ -271,7 +272,7 @@ plugin/
   agents/builder.md                  writes one unit of work within the files it owns
   agents/quality-reviewer.md         read-only reviewer, compact findings
   agents/ac-verifier.md              skeptical AC judge
-  scripts/harness.py                 scope, checks, git, naming, inventory, where, workspace
+  scripts/harness.py                 scope, checks, git, naming, inventory, where, workspace, spec-check, report-path
   references/                        rubric, config, spec template, report formats
   templates/config.toml
 tests/test_harness.py                behavior tests for harness.py (throwaway git repos)

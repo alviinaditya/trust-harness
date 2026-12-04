@@ -19,7 +19,8 @@ Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPA
 
 - Spec: use the argument, else the spec whose `branch:` is the current branch, else the newest spec with status `in-progress` or `verified`. If there is none, verify without ACs and say so in the report.
 - Run `harness.py scope --spec <spec path>` (leave out `--spec` without a spec; pass `--base <ref>` when given). If no files changed, say so and stop.
-- Already verified: `scope` prints `STATE <fingerprint>` of what the verdict depends on: the code (HEAD, diff, untracked files), the base of the diff, the harness config, and the spec's acceptance criteria (ticked boxes don't count). If the newest report for this spec says `Verdict: **PASS**` with the same `State:`, nothing changed since it passed. Reply with that report's verdict line, its AC counts as written there, and its path, and stop. Run again only with `--force`.
+- `STATE` fingerprints what the verdict depends on (code, base, config, criteria). If `scope` prints `VERIFIED <report>`, nothing changed since that report passed: reply with its verdict line, its AC counts as written there, and its path, and stop. Run again only with `--force`.
+- `NEW MARKDOWN` lists markdown files the change adds that the spec doesn't name. Pass them to the reviewer as rubric D2 candidates.
 
 ## 2. Deterministic gates
 
@@ -48,7 +49,7 @@ A review step that no reviewer lists in `APPLIED` did not run. Report it as NOT 
 - Apply the verdict rules in report-format.md, using `verify.fail_on`.
 - Merge the reviewers' `READ` lines into the report's `Read this first` (≤5 lines, reading order; drop lines that point at files a finding says to delete).
 - Collect `Rules to add` from the confirmed findings marked `Lint:`, as report-format.md describes. Grep each rule's pattern across the repository for its "Elsewhere today" count.
-- Write `.harness/reports/<yyyy-mm-dd>-<slug>-verify.md`, with the `STATE` from scope in its header. Never overwrite a report: if the name is taken, add `-2`, `-3`, and so on. The newest report is the one with the highest suffix.
+- Write the report to the path `harness.py report-path --kind verify --spec <spec>` prints (`--label <branch>` without a spec), with the `STATE` from scope in its header.
 - Update the spec: tick the AC boxes that passed, and set `status: verified` (PASS) or `failed` (FAIL); leave it `in-progress` for INCOMPLETE. Fire tracker event `verify` when `tracker.kind = "mcp"`.
 
 ## 6. Reply

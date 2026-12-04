@@ -18,6 +18,7 @@ Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPA
 ## 1. Pick up the spec
 
 - Use the spec named in the argument. Otherwise use the newest `.harness/specs/*.md` with status `approved` or `in-progress`. If there is none, offer `/trust-harness:plan`.
+- Run `harness.py spec-check <spec>`; fix format problems it prints before building (they are format, not scope).
 - Read the whole spec and `.harness/config.toml`: `conventions`, `naming`, `build.commit`, and the `project.docs` relevant to the tasks.
 - Set `status: in-progress`. Fire tracker event `build-start` when `tracker.kind = "mcp"`.
 - If HEAD is on `project.base_branch`, create a work branch that matches `conventions.branch_pattern` (for example `feat/<slug>`) and record it in the spec as `branch:`.

@@ -13,6 +13,8 @@ Subcommands:
   inventory  size and churn map of the repository, used to split audits
   where      the .harness/ folder in use (the main checkout's, inside a git worktree)
   workspace  the repos of a multi-repo workspace, with branch, changes, and config
+  spec-check a spec's structure: frontmatter, sections, task and AC format
+  report-path the next free report path, so a report never overwrites another
 
 Workspace mode: a folder whose .harness/workspace.toml lists several git repos
 (see references/config.md). --repo picks the repo to act on; each repo's config
@@ -312,17 +314,39 @@ def scope_for(args: argparse.Namespace, root: Path, config: dict) -> tuple[list[
     return changed_files(root, config, base_commit), label
 
 
+def new_markdown(root: Path, config: dict, args: argparse.Namespace, files: list[str]) -> list[str]:
+    """Markdown files this change adds that the spec doesn't name: the mechanical half of rubric D2."""
+    base_commit = resolve_base(root, config, args.base)
+    added = set(git("ls-files", "--others", "--exclude-standard", cwd=root).split("\n"))
+    if base_commit:
+        added.update(git("diff", "--name-only", "--diff-filter=A", base_commit, cwd=root).split("\n"))
+    docs = [f for f in files if f in added and f.lower().endswith((".md", ".mdx"))]
+    if args.spec:
+        text = find_spec(root, args.spec).read_text(encoding="utf-8")
+        docs = [f for f in docs if f not in text and Path(f).name not in text]
+    return docs
+
+
 def cmd_scope(args: argparse.Namespace) -> int:
     root = repo_root()
     config = load_config(root, args.config)
     files, label = scope_for(args, root, config)
     print(f"SCOPE {label}")
-    print(f"STATE {verify_state(root, args.config, args.spec, label)}")
+    state = verify_state(root, args.config, args.spec, label)
+    print(f"STATE {state}")
+    if args.spec:
+        report = verified_report(root, find_spec(root, args.spec), state)
+        if report:
+            print(f"VERIFIED {report} (its last verdict is PASS at this same state; --force reruns)")
     if files is not None:
         print(f"CHANGED {len(files)} files")
         print_list(files)
         if not files:
             return 0
+        new_docs = new_markdown(root, config, args, files)
+        if new_docs:
+            print(f"NEW MARKDOWN {len(new_docs)} file(s){' not named in the spec' if args.spec else ''} (rubric D2: keep only if asked for)")
+            print_list(new_docs)
     print(f"STEPS for stage '{args.on}'")
     for step, scoped in applicable_steps(config, files, args.on):
         if step["kind"] == "review":
@@ -367,6 +391,46 @@ def spec_criteria(spec: Path) -> str:
     return "\n".join(lines).strip()
 
 
+def harness_home(root: Path) -> Path:
+    """Where specs and reports live: the workspace's .harness in workspace mode, else the repo's."""
+    membership = workspace_of(root)
+    return membership[0] / ".harness" if membership else harness_dir(root)
+
+
+def find_spec(root: Path, spec: str) -> Path:
+    candidates = [Path(spec), Path.cwd() / spec, root / spec,
+                  harness_dir(root) / "specs" / Path(spec).name, harness_home(root) / "specs" / Path(spec).name]
+    path = next((c for c in candidates if c.is_file()), None)
+    if not path:
+        die(f"spec not found: {spec}")
+    return path
+
+
+def spec_slug(spec: Path) -> str:
+    return re.sub(r"^\d{4}-\d{2}-\d{2}-", "", spec.stem)
+
+
+REPORT_VERDICT = re.compile(r"^Verdict[^*\n]*\*\*(PASS|FAIL|INCOMPLETE)\*\*", re.M)
+REPORT_STATE = re.compile(r"State: `([^`]+)`")
+
+
+def verified_report(root: Path, spec: Path, state: str) -> Path | None:
+    """The spec's newest verify report, when its last verdict is PASS at this exact state."""
+    reports = sorted((harness_home(root) / "reports").glob(f"*-{spec_slug(spec)}-verify*.md"),
+                     key=lambda r: r.stat().st_mtime)
+    if not reports:
+        return None
+    text = reports[-1].read_text(encoding="utf-8")
+    verdicts, states = REPORT_VERDICT.findall(text), REPORT_STATE.findall(text)
+    if not verdicts or verdicts[-1] != "PASS" or not states:
+        return None
+    recorded = states[-1]
+    membership = workspace_of(root)
+    if membership and membership[1] and "=" in recorded:  # workspace report: "repo=state, repo=state"
+        recorded = dict(pair.strip().split("=", 1) for pair in recorded.split(",")).get(membership[1], "")
+    return reports[-1] if recorded == state else None
+
+
 def verify_state(root: Path, config_override: str | None, spec: str | None, scope_label: str) -> str:
     """What a verify verdict depends on: the code, the diff's base, the harness config, the spec's criteria."""
     digest = hashlib.sha256((code_state(root) + scope_label).encode())
@@ -376,13 +440,7 @@ def verify_state(root: Path, config_override: str | None, spec: str | None, scop
     if membership:
         digest.update((membership[0] / ".harness" / "workspace.toml").read_bytes())
     if spec:
-        candidates = [Path(spec), Path.cwd() / spec, root / spec, harness_dir(root) / "specs" / Path(spec).name]
-        if membership:
-            candidates.append(membership[0] / ".harness" / "specs" / Path(spec).name)
-        path = next((c for c in candidates if c.is_file()), None)
-        if not path:
-            die(f"spec not found: {spec}")
-        digest.update(spec_criteria(path).encode())
+        digest.update(spec_criteria(find_spec(root, spec)).encode())
     return digest.hexdigest()[:12]
 
 
@@ -691,6 +749,89 @@ def cmd_where(args: argparse.Namespace) -> int:
     return 0
 
 
+SPEC_STATUSES = {"draft", "approved", "in-progress", "verified", "failed", "derived"}
+AC_METHODS = {"test", "command", "review", "manual"}
+AC_SOURCES = {"agent", "user", "default"}
+
+
+def spec_problems(path: Path, workspace: Path | None) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    problems: list[str] = []
+    front = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    fields = dict(re.findall(r"^([a-z_]+):[ \t]*(.*)$", front.group(1), re.M)) if front else {}
+    if not front:
+        problems.append("no frontmatter (--- block at the top)")
+    for key in ("title", "status", "created", "base"):
+        if front and not fields.get(key, "").strip():
+            problems.append(f"frontmatter: '{key}' is missing or empty")
+    if fields.get("status") and fields["status"].strip() not in SPEC_STATUSES:
+        problems.append(f"frontmatter: status '{fields['status'].strip()}' is not one of {sorted(SPEC_STATUSES)}")
+
+    sections = {h.strip().lower() for h in re.findall(r"^## (.+)$", text, re.M)}
+    for name in ("goal", "approach", "tasks", "acceptance criteria"):
+        if name not in sections:
+            problems.append(f"section '## {name.capitalize()}' is missing")
+    if not re.search(r"^Docs: \S", text, re.M):
+        problems.append("no 'Docs:' line (doc sections to fix in place, or 'none')")
+
+    tasks = re.findall(r"^- \[[ xX]\] T(\d+)(?: \[([^\]]+)\])?:", text, re.M)
+    if not tasks:
+        problems.append("no tasks ('- [ ] T1: ...')")
+    repos = re.findall(r"[\w.-]+", fields.get("repos", ""))
+    if repos:
+        known = set(workspace_repos(workspace)) if workspace else set()
+        problems += [f"repos: '{r}' is not a workspace repo" for r in repos if workspace and r not in known]
+        problems += [f"task T{n} has no [repo] tag" for n, tag in tasks if not tag]
+        problems += [f"task T{n}: [{tag}] is not in repos" for n, tag in tasks if tag and tag not in (*repos, "workspace")]
+
+    blocks = re.split(r"^- \[[ xX]\] (?=AC-\d+:)", text.split("## Acceptance criteria", 1)[-1], flags=re.M)[1:]
+    if not blocks:
+        problems.append("no acceptance criteria ('- [ ] AC-1: ...')")
+    seen: set[str] = set()
+    for block in blocks:
+        ac = block.split(":", 1)[0]
+        if ac in seen:
+            problems.append(f"{ac} appears twice")
+        seen.add(ac)
+        method = re.search(r"^\s+- method: *(\S+)", block, re.M)
+        if not method or method.group(1) not in AC_METHODS:
+            problems.append(f"{ac}: method must be one of {sorted(AC_METHODS)}")
+        if not re.search(r"^\s+- how: *\S", block, re.M):
+            problems.append(f"{ac}: 'how' is missing")
+        source = re.search(r"^\s+- source: *(\S+)", block, re.M)
+        if not source or source.group(1) not in AC_SOURCES:
+            problems.append(f"{ac}: source must be one of {sorted(AC_SOURCES)}")
+    return problems
+
+
+def cmd_spec_check(args: argparse.Namespace) -> int:
+    root = repo_root()
+    path = find_spec(root, args.spec)
+    membership = workspace_of(root)
+    problems = spec_problems(path, membership[0] if membership else find_workspace(Path.cwd()))
+    print(f"SPEC {path}")
+    report("problems", problems)
+    print(f"RESULT {'FAIL' if problems else 'PASS'}")
+    return 1 if problems else 0
+
+
+def cmd_report_path(args: argparse.Namespace) -> int:
+    root = repo_root()
+    if args.kind == "verify":
+        slug = spec_slug(find_spec(root, args.spec)) if args.spec else (
+            args.label or git("branch", "--show-current", cwd=root).strip() or "head")
+        stem = f"{time.strftime('%Y-%m-%d')}-{slug}-verify"
+    else:
+        stem = f"{time.strftime('%Y-%m-%d')}-audit" + (f"-{args.label}" if args.label else "")
+    stem = re.sub(r"[^a-z0-9._-]+", "-", stem.lower()).strip("-")
+    folder = harness_home(root) / "reports"
+    path, n = folder / f"{stem}.md", 2
+    while path.exists():
+        path, n = folder / f"{stem}-{n}.md", n + 1
+    print(path)
+    return 0
+
+
 def cmd_workspace(args: argparse.Namespace) -> int:
     workspace = find_workspace(Path.cwd())
     if not workspace:
@@ -761,6 +902,16 @@ def main() -> int:
 
     p = sub.add_parser("workspace", help="list the workspace's repos")
     p.set_defaults(func=cmd_workspace)
+
+    p = sub.add_parser("spec-check", help="check a spec's structure")
+    p.add_argument("spec", help="spec path or file name")
+    p.set_defaults(func=cmd_spec_check)
+
+    p = sub.add_parser("report-path", help="print the next free report path")
+    p.add_argument("--kind", choices=["verify", "audit"], required=True)
+    p.add_argument("--spec", help="verify: the spec the report is for")
+    p.add_argument("--label", help="verify without a spec: a name (default: the branch); audit: the audited path")
+    p.set_defaults(func=cmd_report_path)
 
     args = parser.parse_args()
     global REPO_ARG

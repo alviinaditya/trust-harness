@@ -47,6 +47,6 @@ A tick always means "keep". Ask in two steps, so agreeing with the plan takes on
 
 ## 5. Write and hand off
 
-- Write `.harness/specs/<yyyy-mm-dd>-<slug>.md` with `status: approved` and `base:` set to the current branch.
+- Write `.harness/specs/<yyyy-mm-dd>-<slug>.md` with `status: approved` and `base:` set to the current branch. Run `harness.py spec-check <spec>` and fix what it prints until it passes.
 - If `tracker.kind = "mcp"`, follow `tracker.instructions` for the `plan` event and store the returned id as `tracker_ref`. If the tracker fails, say so in one line and carry on.
 - Reply in ≤15 lines: the goal, the tasks (one line each), the chosen ACs (ids and gists), and the spec path. Ask whether to start `/trust-harness:build`.

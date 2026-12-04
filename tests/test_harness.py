@@ -292,6 +292,80 @@ class HarnessTest(unittest.TestCase):
         _, out = self.run_cli("git", "--history", "5")
         self.assertIn("WARN uncommitted or untracked changes in the working tree: 1", out)
 
+    SPEC = textwrap.dedent("""
+        ---
+        title: Thing
+        status: approved
+        created: 2026-01-01
+        base: main
+        ---
+
+        # Thing
+
+        ## Goal
+        Do the thing.
+
+        ## Approach
+        Small change.
+
+        Docs: docs/guide.md#usage
+
+        ## Tasks
+        - [ ] T1: add it — check: tests
+
+        ## Acceptance criteria
+        - [ ] AC-1: it works
+          - method: test
+          - how: tests/test_thing.py
+          - source: agent
+    """).lstrip()
+
+    def test_spec_check_accepts_a_good_spec_and_names_each_problem(self):
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC)
+        code, out = self.run_cli("spec-check", "2026-01-01-thing.md")
+        self.assertEqual(code, 0, out)
+        bad = (self.SPEC.replace("status: approved", "status: done").replace("Docs: docs/guide.md#usage\n", "")
+               .replace("  - method: test", "  - method: vibes").replace("  - source: agent\n", ""))
+        self.write(".harness/specs/2026-01-01-bad.md", bad + "- [ ] AC-1: again\n  - method: test\n  - how: x\n  - source: user\n")
+        code, out = self.run_cli("spec-check", "2026-01-01-bad.md")
+        self.assertEqual(code, 1)
+        for problem in ("status 'done'", "no 'Docs:' line", "AC-1: method must be", "AC-1: source must be", "AC-1 appears twice"):
+            self.assertIn(problem, out)
+
+    def test_scope_says_verified_only_for_a_pass_report_at_the_same_state(self):
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC)
+        self.write("src/app.py", "x = 1\n")
+        state = re.search(r"STATE (\w+)", self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1]).group(1)
+        report = ".harness/reports/2026-01-02-thing-verify.md"
+        self.write(report, f"# Verify\n\nVerdict: **FAIL** · State: `{state}`\n")
+        self.assertNotIn("VERIFIED", self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1])
+        self.write(report, f"# Verify\n\nVerdict: **FAIL** · State: `old`\n\n## Fix round\nVerdict after fix: **PASS** · State: `{state}`\n")
+        self.assertIn("VERIFIED", self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1])
+        self.write("src/app.py", "x = 2\n")
+        self.assertNotIn("VERIFIED", self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1])
+
+    def test_scope_lists_new_markdown_the_spec_does_not_name(self):
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC)
+        self.write("docs/guide.md", "usage\n")
+        self.write("NOTES.md", "summary of changes\n")
+        self.write("README.md", "readme changed\n")
+        out = self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1]
+        self.assertIn("NEW MARKDOWN 1 file(s) not named in the spec", out)
+        self.assertIn("  NOTES.md", out)
+        self.assertNotIn("  docs/guide.md\n      ", out.split("NEW MARKDOWN")[1].split("STEPS")[0])
+        self.assertNotIn("README.md", out.split("NEW MARKDOWN")[1].split("STEPS")[0])  # changed, not new
+
+    def test_report_path_never_reuses_a_name(self):
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC)
+        first = Path(self.run_cli("report-path", "--kind", "verify", "--spec", "2026-01-01-thing.md")[1].strip())
+        self.assertRegex(first.name, r"^\d{4}-\d{2}-\d{2}-thing-verify\.md$")
+        first.parent.mkdir(parents=True, exist_ok=True)
+        first.write_text("x")
+        second = Path(self.run_cli("report-path", "--kind", "verify", "--spec", "2026-01-01-thing.md")[1].strip())
+        self.assertEqual(second.name, first.name.replace(".md", "-2.md"))
+        audit = self.run_cli("report-path", "--kind", "audit", "--label", "src/api")[1].strip()
+        self.assertRegex(audit, r"-audit-src-api\.md$")
+
     def test_invalid_config_is_rejected(self):
         self.write(".harness/config.toml", '[[step]]\nid = "x"\nkind = "review"\n')
         code, out = self.run_cli("scope")
@@ -435,6 +509,38 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("WORKSPACE none", out)
         self.assertIn("NESTED 2 git repo(s)", out)
         self.assertIn("projects/api", out)
+
+    def test_spec_check_validates_repo_tags_in_a_workspace(self):
+        spec = textwrap.dedent("""
+            ---
+            title: X
+            status: approved
+            created: 2026-01-01
+            base: { api: main }
+            repos: [api, nope]
+            ---
+            ## Goal
+            g
+            ## Approach
+            a
+
+            Docs: none
+            ## Tasks
+            - [ ] T1 [api]: a
+            - [ ] T2: b
+            - [ ] T3 [web]: c
+            ## Acceptance criteria
+            - [ ] AC-1: ok
+              - method: test
+              - how: t
+              - source: agent
+        """).lstrip()
+        self.write(self.ws, ".harness/specs/2026-01-01-x.md", spec)
+        code, out = self.run_cli("spec-check", "2026-01-01-x.md")
+        self.assertEqual(code, 1, out)
+        self.assertIn("repos: 'nope' is not a workspace repo", out)
+        self.assertIn("task T2 has no [repo] tag", out)
+        self.assertIn("task T3: [web] is not in repos", out)
 
     def test_repo_without_config_points_to_its_workspace_path(self):
         code, out = self.run_cli("--repo", "web", "checks", "--all")
