@@ -10,7 +10,9 @@ allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" *)
 
 Talk to the user in their language. Write every harness file in English. Never modify project files. The only writes go to `.harness/`.
 
-Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's). Formats: `${CLAUDE_PLUGIN_ROOT}/references/report-format.md`. Rubric: `${CLAUDE_PLUGIN_ROOT}/references/rubric.md`. Spec format: `${CLAUDE_PLUGIN_ROOT}/references/spec-template.md`.
+Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's).
+
+Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPACE <path>` line rather than `WORKSPACE none`, the repos are separate git repos under one workspace: also follow `${CLAUDE_PLUGIN_ROOT}/references/workspace.md` (its "Per skill" entry for this skill), which says where specs, reports, and configs live and how to pass `--repo`. Formats: `${CLAUDE_PLUGIN_ROOT}/references/report-format.md`. Rubric: `${CLAUDE_PLUGIN_ROOT}/references/rubric.md`. Spec format: `${CLAUDE_PLUGIN_ROOT}/references/spec-template.md`.
 
 ## 1. Deterministic pass
 
@@ -30,7 +32,7 @@ Show the plan in ≤8 lines: the areas, the reviewer count, the AC-verifier coun
 
 ## 3. Review areas
 
-Start one `trust-harness:quality-reviewer` per area, all in one message, with `model` set to `models.reviewer`. Start at most `review.max_parallel` × 2 at once; batch the rest. The brief: mode `audit`, the area's paths, its longest files and hotspots from the inventory, the rubric path, `conventions.rules`, the `project.docs` paths, its review steps (ids and the source paths printed by `scope --all --on audit`), and "flag likely duplication with other areas as B3 (unconfirmed)".
+Start one `trust-harness:quality-reviewer` per area, all in one message, with `model` set to `models.reviewer`. Start at most `review.max_parallel` × 2 at once; batch the rest. The brief: mode `audit`, the area's paths, its longest files and hotspots from the inventory, the rubric path, `conventions.rules`, the `project.docs` paths, its review steps (ids and the source paths printed by `scope --all --on audit`), "flag likely duplication with other areas as B3 (unconfirmed)", and "check what `project.docs` say about this area against the code (D1)".
 
 Waiting for subagents: their results arrive by themselves as notifications. Don't poll, sleep, or call ScheduleWakeup or other timers while you wait. A pending timer keeps the session busy long after the work is done.
 
@@ -46,4 +48,4 @@ A review step that no reviewer lists in `APPLIED` did not run. Report it as NOT 
 
 ## 6. Report
 
-Write `.harness/reports/<yyyy-mm-dd>-audit[-<path-slug>].md` (add `-<path-slug>` when a path was given). Never overwrite a report: if the name is taken, add `-2`, `-3`, and so on. Use the audit format: grades follow the rules there, top fixes are ordered by value ÷ effort, every claim carries its evidence, and `Rules to add` lists the confirmed findings marked `Lint:` (grep each rule's pattern for its "Elsewhere today" count). Then reply in ≤15 lines: the scorecard, the top 5 fixes, the rules to add, and the report path. Offer to turn the top fixes into specs with `/trust-harness:plan`, one spec per fix theme, and to add the rules. Adding a rule follows the build rules, and the rule is proven before it counts: plant one violation, run the step, confirm it fails with the rule's message, then remove the plant. If code elsewhere already breaks it, fix those places in the same change, or add the step with `blocking = false` and say so.
+Write `.harness/reports/<yyyy-mm-dd>-audit[-<path-slug>].md` (add `-<path-slug>` when a path was given). Never overwrite a report: if the name is taken, add `-2`, `-3`, and so on. Use the audit format: grades follow the rules there, the Trend column compares with the newest earlier audit report of the same scope, top fixes are ordered by value ÷ effort, every claim carries its evidence, and `Rules to add` lists the confirmed findings marked `Lint:` (grep each rule's pattern for its "Elsewhere today" count). Then reply in ≤15 lines: the scorecard, the top 5 fixes, the rules to add, and the report path. Offer to turn the top fixes into specs with `/trust-harness:plan`, one spec per fix theme, and to add the rules. Adding a rule follows the build rules, and the rule is proven before it counts: plant one violation, run the step, confirm it fails with the rule's message, then remove the plant. If code elsewhere already breaks it, fix those places in the same change, or add the step with `blocking = false` and say so.

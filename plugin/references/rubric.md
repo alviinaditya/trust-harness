@@ -58,6 +58,11 @@ Each finding names one category. The rule ids (`T1`, `B2`, ...) go in the findin
 - **Q4** Tests are deterministic: no sleeps for timing, no order dependence, no real network unless the project's tests do that on purpose.
 - **Q5** No skipped, focused (`.only`), or disabled tests left behind.
 
+### `docs`: documentation that stays true and small
+- **D1** A doc the change makes wrong is fixed in the same change: `project.docs`, READMEs, and docs that describe the changed behavior, commands, config, or architecture. In an audit, a doc statement the code contradicts. Cite the doc line and the code. `major` when the doc would lead a reader to do the wrong thing.
+- **D2** No markdown nobody asked for: summary, changelog, "implementation notes", plan, or recap files, and doc sections that restate the code or the diff. Docs say how the system works now; history lives in git and the specs. Fix: delete it, or fold its one useful sentence into an existing doc.
+- **D3** Doc edits are proportional: change the sentences that became wrong. Rewriting, padding, or restructuring a doc the task didn't ask for is a finding.
+
 ### `scope`: only when a spec is given
 - **S1** Every changed file serves a task or AC in the spec. Unplanned changes are a finding (scope creep).
 - **S2** Every task in the spec is done; nothing was silently dropped.

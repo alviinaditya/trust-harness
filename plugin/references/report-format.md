@@ -21,6 +21,7 @@ A reviewer's whole reply is:
 ```
 SCOPE <what was reviewed, one line>
 APPLIED <review step ids applied, or "none">
+READ <verify mode: ≤5 lines, path[:line] — why to read it; the reading order for a teammate>
 FINDINGS <n>
 <finding lines, most severe first>
 NOTES <optional, ≤3 lines: patterns across findings, things not reviewed and why>
@@ -45,6 +46,9 @@ Evidence is one of:
 
 Verdict: **PASS | FAIL | INCOMPLETE** · Base: `<ref>` · Head: `<short sha>` · State: `<STATE from scope>` · Date: <yyyy-mm-dd>
 Spec: `.harness/specs/<file>.md` (or "none")
+
+## Read this first
+<≤5 lines from the reviewers' READ lines, merged in reading order: `path[:line]` — why. The 5-minute path for a person to understand the change; no prose beyond these lines>
 
 ## Acceptance criteria
 | AC | Verdict | Evidence |
@@ -79,16 +83,17 @@ Verdict rules:
 Date: <yyyy-mm-dd> · Commit: `<short sha>` · Areas: <n> · Reviewers: <n> · Mode: <quality | quality + AC>
 
 ## Scorecard
-| Question | Grade | Why (one line, with counts) |
-|---|---|---|
-| Is the code tidy? | | tidy findings |
-| Is it free of bloat and over-engineering? | | bloat findings |
-| Does it follow best practice? | | practice findings + stack review steps |
-| Does it follow naming conventions? | | naming findings + `harness.py naming` |
-| Are the tests trustworthy? | | tests findings + test step result |
-| Do features meet their acceptance criteria? | | AC verdicts, or "not run" |
-| Is the git repository tidy? | | `harness.py git` |
-| Do the automated checks pass? | | `harness.py checks` |
+| Question | Grade | Trend | Why (one line, with counts) |
+|---|---|---|---|
+| Is the code tidy? | | | tidy findings |
+| Is it free of bloat and over-engineering? | | | bloat findings |
+| Does it follow best practice? | | | practice findings + stack review steps |
+| Does it follow naming conventions? | | | naming findings + `harness.py naming` |
+| Are the tests trustworthy? | | | tests findings + test step result |
+| Do features meet their acceptance criteria? | | | AC verdicts, or "not run" |
+| Do the docs match the code? | | | docs findings (D1-D3) |
+| Is the git repository tidy? | | | `harness.py git` |
+| Do the automated checks pass? | | | `harness.py checks` |
 
 ## Top fixes
 <≤10 numbered items, ordered by value ÷ effort, each citing finding ids or paths>
@@ -118,6 +123,8 @@ A finding fixed once comes back with the next change; a lint rule stops it for g
 - Only confirmed findings marked `Lint:`. Merge findings that one rule would catch. At most 5, most occurrences first, then most severe.
 - The message says the fix, not only the ban: the agent that trips the rule reads it and corrects the code.
 - "Elsewhere today" is a grep for the same pattern outside the findings, so the user knows what turning the rule on would break.
+
+Trend: the grade in the newest earlier audit report of the same scope, then this one (`B→C`, `=` when equal, `new` when there is none). It shows decay between audits without another file.
 
 Grade per question, from confirmed findings only:
 - **A**: no blocker and no major. An A means nothing significant was found.

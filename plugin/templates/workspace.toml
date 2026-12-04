@@ -1,0 +1,50 @@
+# trust-harness workspace config.
+# Lives at <workspace>/.harness/workspace.toml in the environment repo. Commit it.
+# Each repo's own steps go in .harness/repos/<name>/config.toml (same format as a single-repo config);
+# every table below except [workspace] and [[step]] is inherited by those configs, and a repo's keys win.
+# See the plugin's references/workspace.md.
+
+[workspace]
+name = ""
+# Globs, relative to this folder, of the service repos (each a git repo). The folder name is the repo name.
+repos = ["projects/*/*"]
+
+[conventions]
+commit_pattern = '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: \S'
+commit_language = "en"
+branch_pattern = '^(main|master|develop|(feat|fix|refactor|docs|chore|test|perf|ci)/[a-z0-9._-]+)$'
+rules = """
+"""
+
+[build]
+commit = "per-task"
+max_parallel = 3
+
+[verify]
+fail_on = "major"
+
+[models]
+builder = "sonnet"
+reviewer = "opus"
+verifier = "opus"
+
+[plan]
+default_acs = [
+  "All blocking verification steps pass in every repo the change touches.",
+  "New or changed behavior is covered by tests that assert observable results.",
+  "A change to an API between services starts in the contracts and keeps both sides compatible.",
+  "No dead code, debug output, commented-out code, or unused dependencies are added.",
+  "Docs that describe the changed behavior are fixed in place, and no markdown file is added that the spec does not ask for.",
+]
+
+[tracker]
+kind = "local"
+instructions = """
+"""
+
+# Cross-repo checks: run from this folder with `harness.py checks --workspace`.
+# [[step]]
+# id = "contracts"
+# kind = "command"
+# run = "scripts/check-contracts.sh"
+# on = ["build", "verify", "audit"]

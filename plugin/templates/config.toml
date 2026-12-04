@@ -58,6 +58,7 @@ default_acs = [
   "All blocking verification steps pass.",
   "New or changed behavior is covered by tests that assert observable results.",
   "No dead code, debug output, commented-out code, or unused dependencies are added.",
+  "Docs that describe the changed behavior are fixed in place, and no markdown file is added that the spec does not ask for.",
 ]
 
 [tracker]

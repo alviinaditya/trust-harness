@@ -13,6 +13,8 @@ Spec format: `${CLAUDE_PLUGIN_ROOT}/references/spec-template.md`. Read it before
 
 Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's).
 
+Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPACE <path>` line rather than `WORKSPACE none`, the repos are separate git repos under one workspace: also follow `${CLAUDE_PLUGIN_ROOT}/references/workspace.md` (its "Per skill" entry for this skill), which says where specs, reports, and configs live and how to pass `--repo`.
+
 ## 1. Load context, cheaply
 
 - Read `.harness/config.toml`. If it's missing, tell the user to run `/trust-harness:init` and stop.
@@ -27,6 +29,7 @@ Tell the user the goal in 1-2 sentences, and the smallest change that meets it. 
 
 Follow the spec template:
 - **Approach**: the smallest design that works. Reuse existing modules and patterns. Name what gets simpler or deleted, not only what gets added. No speculative abstractions, options, or extension points.
+- **Docs**: name the existing doc sections this change makes wrong (`path#heading`), to fix in place by the task that changes the behavior, or write `none`. Never plan a new markdown file unless the user asks for one: summaries, notes, and changelogs become context nobody needs.
 - **Tasks**: ordered and small. Each ends in a check that can be run.
 - **ACs**: observable behavior, one per AC, each with a method (`test`, `command`, `review`, `manual`) and a `how`. Cover the error and edge cases that matter.
 - **Default ACs**: judge each of `plan.default_acs` against what this change touches. Keep the ones that apply, with `source: default`. Skip the rest yourself and name them in one line with the reason, for example `Skipped defaults: tests cover behavior, locale text (KB-only change)`. Never offer the user an AC you would advise dropping. Never reword a default AC to tolerate a failing step. If a blocking step already fails on the base branch, ask the user once: fix it in this spec as its own task (Recommended), or fix it first in a separate spec. Verify fails while any blocking step fails, whatever the ACs say.

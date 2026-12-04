@@ -11,6 +11,8 @@ Talk to the user in their language. Write every harness file in English.
 
 Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. Config reference: `${CLAUDE_PLUGIN_ROOT}/references/config.md`.
 
+Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPACE <path>` line rather than `WORKSPACE none`, the repos are separate git repos under one workspace: also follow `${CLAUDE_PLUGIN_ROOT}/references/workspace.md` (its "Per skill" entry for this skill), which says where specs, reports, and configs live and how to pass `--repo`. If it prints `WORKSPACE none` with a `NESTED` line, ask once whether to verify those repos as one workspace (Recommended when they belong to one system) or set up only this folder's repo; for a workspace, follow workspace.md's init entry.
+
 ## 1. Existing config
 
 If `.harness/config.toml` exists, show its steps in one line each and ask what to change: add steps, change conventions, or start over. Edit only what the user picks, then go to step 5.
@@ -38,8 +40,8 @@ One AskUserQuestion call, up to 4 questions, recommended options first:
 
 - Start from `${CLAUDE_PLUGIN_ROOT}/templates/config.toml` and fill in every detected value. Derive `commit_pattern` from the real commitlint config when there is one (types and scopes), not a generic one.
 - Put the project's own rule docs in `project.docs` (at most 3). Summarize the hard rules in `conventions.rules` only when no doc holds them.
-- Write `.harness/config.toml`. Add `.harness/` to the file `git rev-parse --git-path info/exclude` prints, unless git already ignores it (`git check-ignore -q .harness/x`). That path also works inside a worktree, where `.git` is a file. Don't edit `.gitignore`. Run init from the main checkout; worktrees reuse its `.harness/`.
-- Tracker: leave `kind = "local"`. Mention in one line that an MCP task tracker (kanban, issues) can be connected later through `[tracker]`.
+- Write `.harness/config.toml`. Add `.harness/` to the file `git rev-parse --git-path info/exclude` prints, unless git already ignores it (`git check-ignore -q .harness/x`). That path also works inside a worktree, where `.git` is a file. Don't edit `.gitignore`. Run init from the main checkout; worktrees reuse its `.harness/`. In workspace mode skip this exclude: follow workspace.md, which commits the configs in the environment repo and ignores only `.harness/**/logs/`.
+- Tracker: if the session has tools of a task tracker's MCP server (creating and moving cards, tasks, or issues), ask whether to mirror specs to it. If yes, set `kind = "mcp"` and write `instructions` for the four events (plan, build-start, task-done, verify) using that server's exact tool names, following the recipes in `references/config.md`. Look up the ids the tools need (workspace, project or board, columns or statuses, labels) once with its read-only tools and write them into the instructions; create nothing. Otherwise leave `kind = "local"` and mention in one line that any tracker with an MCP server can be connected later through `[tracker]`.
 
 ## 5. Smoke test and tune
 

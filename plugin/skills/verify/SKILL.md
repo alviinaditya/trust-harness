@@ -11,7 +11,9 @@ Talk to the user in their language. Write every harness file in English.
 
 Two rules shape this skill. The builder never grades its own work: judgment happens in fresh subagents. And whatever a script can decide is decided by a script, so tokens go only to judgment.
 
-Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's). Formats: `${CLAUDE_PLUGIN_ROOT}/references/report-format.md`. Rubric: `${CLAUDE_PLUGIN_ROOT}/references/rubric.md`.
+Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's).
+
+Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPACE <path>` line rather than `WORKSPACE none`, the repos are separate git repos under one workspace: also follow `${CLAUDE_PLUGIN_ROOT}/references/workspace.md` (its "Per skill" entry for this skill), which says where specs, reports, and configs live and how to pass `--repo`. Formats: `${CLAUDE_PLUGIN_ROOT}/references/report-format.md`. Rubric: `${CLAUDE_PLUGIN_ROOT}/references/rubric.md`.
 
 ## 1. Scope
 
@@ -44,10 +46,11 @@ A review step that no reviewer lists in `APPLIED` did not run. Report it as NOT 
 ## 5. Verdict and report
 
 - Apply the verdict rules in report-format.md, using `verify.fail_on`.
+- Merge the reviewers' `READ` lines into the report's `Read this first` (≤5 lines, reading order; drop lines that point at files a finding says to delete).
 - Collect `Rules to add` from the confirmed findings marked `Lint:`, as report-format.md describes. Grep each rule's pattern across the repository for its "Elsewhere today" count.
 - Write `.harness/reports/<yyyy-mm-dd>-<slug>-verify.md`, with the `STATE` from scope in its header. Never overwrite a report: if the name is taken, add `-2`, `-3`, and so on. The newest report is the one with the highest suffix.
 - Update the spec: tick the AC boxes that passed, and set `status: verified` (PASS) or `failed` (FAIL); leave it `in-progress` for INCOMPLETE. Fire tracker event `verify` when `tracker.kind = "mcp"`.
 
 ## 6. Reply
 
-In ≤12 lines: the verdict, the AC counts (pass/fail/unverified), the gate results, the top 5 confirmed findings, what a person must check by hand, and the report path. Then offer to fix, and, when the report has rules to add, to add them as well. Fixes go through the build rules. Adding a rule follows the build rules, and the rule is proven before it counts: plant one violation, run the step, confirm it fails with the rule's message, then remove the plant. If code elsewhere already breaks it, fix those places in the same change, or add the step with `blocking = false` and say so. After fixing, verify again on only what failed: `checks --only <ids>`, and the ac-verifier on only the failed ACs. A blocker or major fix also gets a quality reviewer on just the fixed files. Append the result to the report and update its `State:`.
+In ≤15 lines: the verdict, the AC counts (pass/fail/unverified), the gate results, the top 5 confirmed findings, what a person must check by hand, the `Read this first` lines, and the report path. Then offer to fix, and, when the report has rules to add, to add them as well. Fixes go through the build rules. Adding a rule follows the build rules, and the rule is proven before it counts: plant one violation, run the step, confirm it fails with the rule's message, then remove the plant. If code elsewhere already breaks it, fix those places in the same change, or add the step with `blocking = false` and say so. After fixing, verify again on only what failed: `checks --only <ids>`, and the ac-verifier on only the failed ACs. A blocker or major fix also gets a quality reviewer on just the fixed files. Append the result to the report and update its `State:`.

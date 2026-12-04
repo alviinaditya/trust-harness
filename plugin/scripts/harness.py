@@ -12,6 +12,12 @@ Subcommands:
   naming     file and folder names against the project's naming convention
   inventory  size and churn map of the repository, used to split audits
   where      the .harness/ folder in use (the main checkout's, inside a git worktree)
+  workspace  the repos of a multi-repo workspace, with branch, changes, and config
+
+Workspace mode: a folder whose .harness/workspace.toml lists several git repos
+(see references/config.md). --repo picks the repo to act on; each repo's config
+lives in <workspace>/.harness/repos/<name>/config.toml and inherits the
+workspace's base tables.
 
 Needs Python 3.11+ (tomllib) and git. No third-party packages.
 """
@@ -78,12 +84,22 @@ def git(*args: str, cwd: Path, ok_codes: tuple[int, ...] = (0,)) -> str:
     return result.stdout
 
 
+REPO_ARG: str | None = None  # set from --repo: a workspace repo name or a path
+
+
 def repo_root() -> Path:
+    start = Path.cwd()
+    if REPO_ARG:
+        workspace = find_workspace(start)
+        named = workspace_repos(workspace).get(REPO_ARG) if workspace else None
+        start = named or Path(REPO_ARG).resolve()
+        if not start.is_dir():
+            die(f"--repo {REPO_ARG}: not a workspace repo name or a folder")
     result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True
+        ["git", "rev-parse", "--show-toplevel"], cwd=start, capture_output=True, text=True
     )
     if result.returncode != 0:
-        die("not inside a git repository")
+        die(f"not inside a git repository: {start}")
     return Path(result.stdout.strip())
 
 
@@ -111,28 +127,99 @@ def tracked_files(root: Path) -> list[str]:
 
 # ---------------------------------------------------------------- config
 
-def harness_dir(root: Path) -> Path:
-    """<checkout>/.harness, or the main checkout's when a git worktree has none.
+def main_checkout(root: Path) -> Path:
+    """The main working tree of root's repository (root itself unless root is a git worktree)."""
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root).strip()
+    return Path(common).parent
 
-    .harness/ is untracked, so a new worktree never gets its own copy.
+
+def find_workspace(start: Path) -> Path | None:
+    """Nearest folder at or above start that holds .harness/workspace.toml."""
+    for folder in (start, *start.parents):
+        if (folder / ".harness" / "workspace.toml").is_file():
+            return folder
+    return None
+
+
+def read_toml(path: Path) -> dict:
+    try:
+        with path.open("rb") as handle:
+            return tomllib.load(handle)
+    except tomllib.TOMLDecodeError as error:
+        die(f"{path}: invalid TOML: {error}")
+
+
+def workspace_repos(workspace: Path) -> dict[str, Path]:
+    """Repo name (folder name) to path, for every git repo matching workspace.repos globs."""
+    repos: dict[str, Path] = {}
+    for pattern in read_toml(workspace / ".harness" / "workspace.toml").get("workspace", {}).get("repos", []):
+        for folder in sorted(workspace.glob(pattern)):
+            if (folder / ".git").exists():
+                if folder.name in repos and repos[folder.name] != folder:
+                    die(f"two workspace repos are named '{folder.name}': {repos[folder.name]} and {folder}")
+                repos[folder.name] = folder
+    return repos
+
+
+def workspace_of(root: Path) -> tuple[Path, str | None] | None:
+    """(workspace, repo name) when root belongs to a workspace; the name is None for the workspace repo itself.
+
+    A worktree of a service repo usually lives outside the workspace, so its main checkout is tried too.
     """
+    for checkout in dict.fromkeys((root, main_checkout(root))):
+        workspace = find_workspace(checkout)
+        if not workspace:
+            continue
+        if checkout == workspace:
+            return workspace, None
+        for name, path in workspace_repos(workspace).items():
+            if path.resolve() == checkout.resolve():
+                return workspace, name
+    return None
+
+
+def harness_dir(root: Path) -> Path:
+    """Where root's config, logs, specs, and reports live.
+
+    In a workspace: <workspace>/.harness/repos/<name>/ for a member repo, <workspace>/.harness for the
+    workspace repo. Otherwise <checkout>/.harness, or the main checkout's when a git worktree has none
+    (.harness/ is untracked, so a new worktree never gets its own copy).
+    """
+    membership = workspace_of(root)
+    if membership:
+        workspace, name = membership
+        return workspace / ".harness" / ("repos/" + name if name else "")
     local = root / ".harness"
     if local.exists():
         return local
-    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root).strip()
-    main = Path(common).parent / ".harness"
+    main = main_checkout(root) / ".harness"
     return main if main.exists() else local
+
+
+def merge_tables(base: dict, override: dict) -> dict:
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_tables(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def workspace_base(root: Path) -> dict:
+    """The workspace's tables that every repo inherits: everything except [workspace] and its own steps."""
+    membership = workspace_of(root)
+    if not membership:
+        return {}
+    shared = read_toml(membership[0] / ".harness" / "workspace.toml")
+    return {key: value for key, value in shared.items() if key not in ("workspace", "step")}
 
 
 def load_config(root: Path, override: str | None) -> dict:
     path = Path(override) if override else harness_dir(root) / "config.toml"
     if not path.exists():
         die(f"no config at {path}. Run /trust-harness:init first.")
-    try:
-        with path.open("rb") as handle:
-            config = tomllib.load(handle)
-    except tomllib.TOMLDecodeError as error:
-        die(f"{path}: invalid TOML: {error}")
+    config = merge_tables(workspace_base(root), read_toml(path))
     validate_steps(config.get("step", []))
     return config
 
@@ -285,11 +372,15 @@ def verify_state(root: Path, config_override: str | None, spec: str | None, scop
     digest = hashlib.sha256((code_state(root) + scope_label).encode())
     config_path = Path(config_override) if config_override else harness_dir(root) / "config.toml"
     digest.update(config_path.read_bytes())
+    membership = workspace_of(root)
+    if membership:
+        digest.update((membership[0] / ".harness" / "workspace.toml").read_bytes())
     if spec:
-        path = Path(spec) if Path(spec).is_absolute() else root / spec
-        if not path.exists():
-            path = harness_dir(root) / "specs" / Path(spec).name
-        if not path.exists():
+        candidates = [Path(spec), Path.cwd() / spec, root / spec, harness_dir(root) / "specs" / Path(spec).name]
+        if membership:
+            candidates.append(membership[0] / ".harness" / "specs" / Path(spec).name)
+        path = next((c for c in candidates if c.is_file()), None)
+        if not path:
             die(f"spec not found: {spec}")
         digest.update(spec_criteria(path).encode())
     return digest.hexdigest()[:12]
@@ -307,18 +398,33 @@ def render_command(step: dict, scoped: list[str] | None) -> str:
 
 
 def cmd_checks(args: argparse.Namespace) -> int:
+    if args.workspace:
+        return workspace_checks(args)
     root = repo_root()
     config = load_config(root, args.config)
     files, label = scope_for(args, root, config)
     if files is not None and not files:
         print(f"SCOPE {label}: no changed files, nothing to check")
         return 0
+    state = None if args.no_cache else code_state(root)  # taken before steps write anything
+    return run_steps(args, root, config, files, label, harness_dir(root) / "logs", state)
+
+
+def workspace_checks(args: argparse.Namespace) -> int:
+    """The workspace's own steps (cross-repo checks), run from the workspace root, never cached."""
+    workspace = find_workspace(Path.cwd()) or (workspace_of(repo_root()) or (None,))[0]
+    if not workspace:
+        die("--workspace: no .harness/workspace.toml at or above this folder")
+    config = read_toml(workspace / ".harness" / "workspace.toml")
+    validate_steps(config.get("step", []))
+    return run_steps(args, workspace, config, None, "workspace", workspace / ".harness" / "logs", None)
+
+
+def run_steps(args: argparse.Namespace, root: Path, config: dict, files: list[str] | None,
+              label: str, log_dir: Path, state: str | None) -> int:
     only = set(args.only.split(",")) if args.only else None
     tail_lines = config.get("checks", {}).get("tail_lines", 25)
-    log_dir = harness_dir(root) / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    state = None if args.no_cache else code_state(root)  # taken before steps write anything
-
     steps = [
         (step, scoped)
         for step, scoped in applicable_steps(config, files, args.on)
@@ -585,11 +691,37 @@ def cmd_where(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_workspace(args: argparse.Namespace) -> int:
+    workspace = find_workspace(Path.cwd())
+    if not workspace:
+        membership = workspace_of(repo_root())
+        workspace = membership[0] if membership else None
+    if not workspace:
+        here = Path.cwd()
+        nested = sorted({str(g.parent.relative_to(here)) for depth in ("*", "*/*", "*/*/*")
+                         for g in here.glob(depth + "/.git")})
+        print("WORKSPACE none (no .harness/workspace.toml at or above this folder): single-repo mode")
+        if nested:
+            print(f"NESTED {len(nested)} git repo(s) below this folder; init can set up workspace mode: " + ", ".join(nested[:10]))
+        return 0
+    repos = workspace_repos(workspace)
+    shared = read_toml(workspace / ".harness" / "workspace.toml")
+    print(f"WORKSPACE {workspace} | harness {workspace / '.harness'} | {len(repos)} repo(s) | "
+          f"{len(shared.get('step', []))} workspace step(s)")
+    for name, path in repos.items():
+        branch = git("branch", "--show-current", cwd=path).strip() or "(detached)"
+        changed = len([line for line in git("status", "--porcelain", cwd=path).splitlines() if line])
+        has_config = (workspace / ".harness" / "repos" / name / "config.toml").is_file()
+        print(f"REPO {name} {path} | branch {branch} | {changed} changed | config {'yes' if has_config else 'MISSING'}")
+    return 0
+
+
 # ---------------------------------------------------------------- main
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="harness.py", description=__doc__.split("\n\n")[0])
     parser.add_argument("--config", help="path to config.toml (default: <repo>/.harness/config.toml)")
+    parser.add_argument("--repo", help="workspace repo name or path to act on (default: the current folder's repo)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def scoped(name: str, help_text: str) -> argparse.ArgumentParser:
@@ -607,6 +739,7 @@ def main() -> int:
     p.add_argument("--on", choices=sorted(STAGES), default="verify")
     p.add_argument("--only", help="comma-separated step ids")
     p.add_argument("--no-cache", action="store_true", help="rerun steps that already passed on this exact code")
+    p.add_argument("--workspace", action="store_true", help="run the workspace's cross-repo steps instead")
     p.set_defaults(func=cmd_checks)
 
     p = sub.add_parser("git", help="repository hygiene report")
@@ -626,7 +759,12 @@ def main() -> int:
     p = sub.add_parser("where", help="print the .harness/ folder in use")
     p.set_defaults(func=cmd_where)
 
+    p = sub.add_parser("workspace", help="list the workspace's repos")
+    p.set_defaults(func=cmd_workspace)
+
     args = parser.parse_args()
+    global REPO_ARG
+    REPO_ARG = args.repo
     return args.func(args)
 
 

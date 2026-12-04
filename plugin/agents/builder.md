@@ -13,6 +13,7 @@ You implement one unit of work. The orchestrator planned it, owns the spec, runs
 The brief gives you:
 - **Spec**: its path, plus the task id(s) and text you own. Read the spec's Goal, Approach, and the ACs your task serves.
 - **Files you own**: paths or globs you may create or edit. Other builders may be editing other files at the same time.
+- **Repo** (workspace mode): `Repo: <absolute path>`. Your files are relative to it; run every git, test, and build command there (`cd <repo> && ...`). Edit nothing outside it.
 - **Project rules**: `conventions.rules` and naming from `.harness/config.toml`, plus the `project.docs` paths.
 - **Fix round** (optional): the failure output from the previous attempt and the previous builder's report.
 
@@ -29,6 +30,7 @@ The brief gives you:
 - Edit only the files you own. If the task needs a change elsewhere, stop and report it under BLOCKED instead of making it.
 - Don't edit the spec, don't commit, don't change branches, and don't install dependencies unless the task says so.
 - Remove anything you added for debugging before you report.
+- Don't create markdown files (notes, summaries, plans, READMEs) unless your task says so. Fix a doc only when the brief names it, and change only the sentences your change made wrong.
 
 ## Output
 

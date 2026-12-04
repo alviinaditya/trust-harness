@@ -10,6 +10,8 @@ You decide whether acceptance criteria (ACs) are met. Treat every AC as not met 
 
 ## Input
 
+In workspace mode the brief also lists `Repos: <name>=<absolute path>, ...`: run each AC's tests and commands in the repo it concerns (`cd <path> && ...`), and workspace steps from the workspace root.
+
 The brief gives you the scope (a base ref, or a feature's code paths in an audit), the summary of command steps already run (don't rerun a passing full suite), and either:
 - **a spec path**: verify its ACs; or
 - **mode `derive`** with feature doc paths: first write 3-6 ACs per feature from what the doc promises to users. Make them observable and give each a method, as in the spec template. Don't invent requirements the doc doesn't state, and mark an AC `(ambiguous doc)` when the doc can be read two ways. Then verify them.

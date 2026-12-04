@@ -13,6 +13,7 @@ It works with any tech stack. The stack-specific parts (linters, test runners, b
 | Does it follow best practice? | rubric `practice` plus any best-practice skills or guides you register |
 | Does it follow the naming conventions? | `harness.py naming` (files and folders) plus rubric `naming` (identifiers) |
 | Does each feature meet its acceptance criteria? | `ac-verifier` subagent: PASS, FAIL, or UNVERIFIED per criterion, with evidence |
+| Do the docs still match the code, without piling up? | rubric `docs`: a doc the change made wrong, and markdown nobody asked for (summaries, notes, recaps), are findings; verify reports open with a 5-line "Read this first" path through the change, and audits show each grade's trend |
 | Is the git repository tidy? | `harness.py git`: commit format, WIP commits, oversized commits, branch names, junk files, large files, secrets, dirty tree |
 | Do the automated checks pass? | `harness.py checks`: every command step you register |
 
@@ -87,7 +88,27 @@ Step kinds:
 - `review`: a skill or markdown guide that the reviewer subagent applies to the files the step matches.
 - `agent`: a specialist subagent with its own prompt.
 
-See [plugin/references/config.md](plugin/references/config.md) for every key, more examples (Go, Python, security), and how to mirror specs to an MCP task tracker such as a kanban board.
+See [plugin/references/config.md](plugin/references/config.md) for every key, more examples (Go, Python, security), and how to mirror specs to a task tracker. Any tracker with an MCP server works (Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo): the plugin has no tracker-specific code, only plain-English `instructions` per event, which init can draft from the connected server's tools.
+
+## Multi-repo workspaces
+
+For a system split across repos (services, frontends, a contracts repo), keep one **environment repo** that holds the agent setup and clones the service repos inside it, ignored:
+
+```
+environment/                     run Claude here
+  CLAUDE.md  .mcp.json           system map; shared MCP servers (the tracker)
+  .harness/workspace.toml        repo globs, tables every repo inherits, cross-repo steps
+  .harness/repos/<name>/         each repo's config (committed) and logs (ignored)
+  .harness/specs/  reports/      all specs and reports, one place, one board
+  projects/<system>/<repo>/      the service repos, each its own git repo
+```
+
+- `/trust-harness:init` at the root notices the nested repos and offers workspace mode.
+- A feature that crosses repos is **one spec**: `repos: [contracts, gateway, agent]`, tasks tagged `[repo]`, the same branch in every repo, commits per repo, one card on the board labelled with its repos.
+- Verify runs each repo's gates and reviewer in parallel, then the workspace's cross-repo steps (contract drift, an integration test), then one AC verdict across all repos. The report records a state per repo; the "already verified" shortcut applies only when every repo is unchanged.
+- The CLI takes `--repo <name>` for any repo command and `checks --workspace` for the cross-repo steps.
+
+Measured on a mock workspace (contracts, a Go gateway, a Go agent): init 129 s; plan of a 3-repo feature 161 s; build of 3 parallel builders, then verify (which caught a real contract violation), then a fix round and verify again, 10 min in total; verify again on unchanged repos 24 s. Details: [plugin/references/workspace.md](plugin/references/workspace.md).
 
 ## Stronger evidence: property tests and formal verification
 
@@ -250,7 +271,7 @@ plugin/
   agents/builder.md                  writes one unit of work within the files it owns
   agents/quality-reviewer.md         read-only reviewer, compact findings
   agents/ac-verifier.md              skeptical AC judge
-  scripts/harness.py                 scope, checks, git, naming, inventory, where
+  scripts/harness.py                 scope, checks, git, naming, inventory, where, workspace
   references/                        rubric, config, spec template, report formats
   templates/config.toml
 tests/test_harness.py                behavior tests for harness.py (throwaway git repos)

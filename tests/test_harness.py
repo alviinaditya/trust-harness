@@ -299,5 +299,148 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("needs 'skill' or 'guide'", out)
 
 
+WORKSPACE = textwrap.dedent("""
+    [workspace]
+    name = "acme"
+    repos = ["projects/*"]
+
+    [conventions]
+    commit_pattern = '^(feat|fix|chore)(\\([a-z-]+\\))?: \\S'
+
+    [checks]
+    tail_lines = 3
+
+    [[step]]
+    id = "both-repos-present"
+    kind = "command"
+    run = "test -d projects/api && test -d projects/web"
+
+    [[step]]
+    id = "contract-sync"
+    kind = "command"
+    run = "cmp -s projects/api/contract.txt projects/web/contract.txt"
+""")
+
+REPO_CONFIG = textwrap.dedent("""
+    [checks]
+    tail_lines = 7
+
+    [[step]]
+    id = "own"
+    kind = "command"
+    run = "echo in-$(basename $(pwd))"
+""")
+
+
+class WorkspaceTest(unittest.TestCase):
+    """An env repo whose .harness/workspace.toml lists service repos under projects/."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ws = Path(self.tmp.name) / "env"
+        self.init_repo(self.ws)
+        self.write(self.ws, ".gitignore", "projects/\n")
+        self.write(self.ws, ".harness/workspace.toml", WORKSPACE)
+        for name in ("api", "web"):
+            repo = self.ws / "projects" / name
+            self.init_repo(repo)
+            self.write(repo, "contract.txt", "v1\n")
+            self.commit(repo, "chore: start")
+        self.write(self.ws, ".harness/repos/api/config.toml", REPO_CONFIG)
+        self.commit(self.ws, "chore: env")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def init_repo(self, path):
+        path.mkdir(parents=True, exist_ok=True)
+        for args in (("init", "-q", "-b", "main"), ("config", "user.email", "test@example.invalid"),
+                     ("config", "user.name", "Test")):
+            subprocess.run(["git", *args], cwd=path, check=True, capture_output=True)
+
+    def write(self, repo, rel, content):
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def commit(self, repo, message):
+        subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", message], cwd=repo, check=True, capture_output=True)
+
+    def run_cli(self, *args, cwd=None):
+        result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd or self.ws,
+                                capture_output=True, text=True)
+        return result.returncode, result.stdout + result.stderr
+
+    def test_workspace_lists_repos_and_missing_configs(self):
+        code, out = self.run_cli("workspace")
+        self.assertEqual(code, 0, out)
+        self.assertIn("2 repo(s) | 2 workspace step(s)", out)
+        self.assertRegex(out, r"REPO api .*branch main \| 0 changed \| config yes")
+        self.assertRegex(out, r"REPO web .*config MISSING")
+
+    def test_repo_flag_runs_its_steps_in_the_repo_with_workspace_config(self):
+        code, out = self.run_cli("--repo", "api", "checks", "--all")
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS own", out)
+        self.assertIn("in-api", (self.ws / ".harness/repos/api/logs/own.log").read_text())
+        _, where = self.run_cli("--repo", "api", "where")
+        self.assertEqual(where.strip(), str(self.ws / ".harness/repos/api"))
+        # From inside the repo, no flag needed.
+        _, where = self.run_cli("where", cwd=self.ws / "projects/api")
+        self.assertEqual(where.strip(), str(self.ws / ".harness/repos/api"))
+
+    def test_repo_config_inherits_workspace_tables_and_overrides_keys(self):
+        repo = self.ws / "projects/api"
+        subprocess.run(["git", "checkout", "-qb", "feat/x"], cwd=repo, check=True)
+        self.write(repo, "a.txt", "a\n")
+        self.commit(repo, "bad subject")
+        code, out = self.run_cli("--repo", "api", "git")
+        self.assertIn("commit subjects not matching conventions.commit_pattern: 1", out)  # inherited
+        self.write(self.ws, ".harness/repos/api/config.toml", REPO_CONFIG + "[[step]]\nid = \"bad\"\nkind = \"command\"\nrun = \"seq 1 20; exit 1\"\n")
+        code, out = self.run_cli("--repo", "api", "checks", "--all", "--only", "bad")
+        self.assertEqual(code, 1)
+        self.assertIn("  | 20", out)
+        self.assertIn("  | 14", out)  # repo's tail_lines = 7 overrides the workspace's 3
+        self.assertNotIn("  | 13", out)
+
+    def test_worktree_outside_the_workspace_still_finds_it(self):
+        repo = self.ws / "projects/api"
+        worktree = Path(self.tmp.name) / "api-wt"
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/wt", str(worktree)], cwd=repo, check=True)
+        _, where = self.run_cli("where", cwd=worktree)
+        self.assertEqual(where.strip(), str(self.ws / ".harness/repos/api"))
+
+    def test_workspace_steps_run_from_the_workspace_root(self):
+        code, out = self.run_cli("checks", "--workspace")
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS both-repos-present", out)
+        self.assertIn("PASS contract-sync", out)
+        self.write(self.ws / "projects/web", "contract.txt", "v2\n")
+        code, out = self.run_cli("checks", "--workspace", cwd=self.ws / "projects/web")
+        self.assertEqual(code, 1, out)
+        self.assertIn("RESULT FAIL: contract-sync", out)
+
+    def test_state_covers_workspace_config_and_finds_workspace_specs(self):
+        self.write(self.ws, ".harness/specs/2026-01-01-x.md", "## Acceptance criteria\n- [ ] AC-1: works\n")
+        state = lambda: re.search(r"STATE (\w+)", self.run_cli("--repo", "api", "scope", "--spec", "2026-01-01-x.md")[1]).group(1)
+        first = state()
+        self.assertEqual(first, state())
+        self.write(self.ws, ".harness/workspace.toml", WORKSPACE + "\n[models]\nreviewer = \"opus\"\n")
+        self.assertNotEqual(first, state())
+
+    def test_nested_repos_are_reported_before_a_workspace_exists(self):
+        (self.ws / ".harness/workspace.toml").unlink()
+        code, out = self.run_cli("workspace")
+        self.assertIn("WORKSPACE none", out)
+        self.assertIn("NESTED 2 git repo(s)", out)
+        self.assertIn("projects/api", out)
+
+    def test_repo_without_config_points_to_its_workspace_path(self):
+        code, out = self.run_cli("--repo", "web", "checks", "--all")
+        self.assertEqual(code, 2)
+        self.assertIn(str(self.ws / ".harness/repos/web/config.toml"), out)
+
+
 if __name__ == "__main__":
     unittest.main()

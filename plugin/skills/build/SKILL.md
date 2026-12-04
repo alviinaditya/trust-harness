@@ -13,6 +13,8 @@ Talk to the user in their language. Write every harness file in English. Commit 
 
 Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's).
 
+Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPACE <path>` line rather than `WORKSPACE none`, the repos are separate git repos under one workspace: also follow `${CLAUDE_PLUGIN_ROOT}/references/workspace.md` (its "Per skill" entry for this skill), which says where specs, reports, and configs live and how to pass `--repo`.
+
 ## 1. Pick up the spec
 
 - Use the spec named in the argument. Otherwise use the newest `.harness/specs/*.md` with status `approved` or `in-progress`. If there is none, offer `/trust-harness:plan`.
@@ -43,7 +45,7 @@ If the plan turns out to be wrong (a task is impossible, or an AC conflicts with
 
 ## 4. Clean up before verify
 
-Read `git diff <base> --stat` and skim the whole diff once. If you find debug output, commented-out code, unused exports, files, or dependencies, or changes outside the spec's scope, start one builder to remove them, naming each item.
+Read `git diff <base> --stat` and skim the whole diff once. If you find debug output, commented-out code, unused exports, files, or dependencies, markdown files the spec didn't ask for, or changes outside the spec's scope, start one builder to remove them, naming each item. Check that the doc sections on the spec's `Docs:` line were fixed.
 
 ## 5. Hand off
 

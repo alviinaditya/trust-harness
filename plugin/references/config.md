@@ -126,7 +126,9 @@ run = "pytest -q"
 
 ## Tracker (`tracker.kind = "mcp"`)
 
-The spec file stays the source of truth for verify. The tracker mirrors it at four events. `instructions` says, in plain English, which MCP tools to call at each event. The skills read it and follow it. Example for a kanban board:
+The spec file stays the source of truth for verify. The tracker mirrors it at four events: `plan`, `build-start`, `task-done`, `verify`. `instructions` says, in plain English, which MCP tools to call at each event, and the skills follow it. The plugin has no code for any particular tracker: any board or issue tracker with an MCP server works (Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo), and switching trackers means rewriting `instructions`. `/trust-harness:init` can write them for you from the tools of a connected tracker server. The examples below are recipes, not defaults.
+
+Generic kanban board:
 
 ```toml
 [tracker]
@@ -141,4 +143,27 @@ verify:       comment the verdict line and report path; move to "Done" on PASS, 
 """
 ```
 
+[Kaneo](https://kaneo.app) (MCP server `kaneo`), with one label per repo for a workspace. Look up the ids once with `list_workspaces`, `list_projects`, `list_project_columns`, and `list_workspace_labels`, and write them into the instructions so no event has to search:
+
+```toml
+[tracker]
+kind = "mcp"
+instructions = """
+Kaneo MCP server `kaneo`. workspaceId <ws-id>, projectId <project-id>.
+Column slugs (from list_project_columns): todo=<slug>, doing=<slug>, review=<slug>, done=<slug>.
+Repo labels: gateway=<label-id>, agent=<label-id>, ...
+plan:         create_task (projectId, title = spec title, description = goal + AC list, priority medium,
+              status <todo slug>); attach_label_to_task for each repo in the spec's repos.
+              Save the task id in the spec frontmatter as tracker_ref.
+build-start:  update_task_status <doing slug>.
+task-done:    create_task_comment "[<repo>] T<n> done: <task text>".
+verify:       create_task_comment with the verdict line and report path;
+              update_task_status <done slug> on PASS, <review slug> on INCOMPLETE; leave it on FAIL.
+"""
+```
+
 If a tracker call fails, the skill says so once and carries on with the local spec. The tracker is never a reason to stop work.
+
+## Workspace mode
+
+Several repos under one environment repo share `.harness/workspace.toml`: the repo list, the tables every repo inherits, and cross-repo steps. Each repo's own config is `.harness/repos/<name>/config.toml` in the environment repo. Start from `templates/workspace.toml`; the layout and how each skill behaves are in [workspace.md](workspace.md).
