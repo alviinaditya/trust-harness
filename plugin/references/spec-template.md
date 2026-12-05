@@ -33,8 +33,8 @@ Docs: <existing doc sections this change makes wrong, to fix in place (path#head
 
 ## Acceptance criteria
 - [ ] AC-1: <Given/When/Then, or one plain sentence a stranger can check>
-  - method: test | command | review | manual
-  - how: <test file or name to write/run, command to run, or what to read>
+  - method: test | command | review | proof | manual
+  - how: <test file or name to write/run, command to run, what to read, or `scenario <name>: <what the proof must show>`>
   - source: agent | user | default
 
 Skipped defaults: <default ACs that don't apply to this change, with the reason; or "none">
@@ -49,5 +49,5 @@ Skipped defaults: <default ACs that don't apply to this change, with the reason;
 - Checkable by a stranger: someone with no context can decide PASS or FAIL from the AC alone.
 - One behavior per AC. Split "and" into two ACs.
 - Include the failure and edge cases that matter (invalid input, empty state, permissions, concurrency, limits).
-- Pick the cheapest reliable method: `test` > `command` > `review` > `manual`. Use `manual` only for what a machine truly can't check (visual feel, copy tone). Each one becomes an UNVERIFIED item a person has to sign off.
+- Pick the cheapest reliable method: `test` > `command` > `review` > `proof` > `manual`. `proof` (only when `[proof]` is on) runs the real app through the project's proof script and judges the files it saves, such as a screenshot or an HTTP transcript: use it for what a user sees and tests can't show. Use `manual` only for what a machine truly can't check (visual feel, copy tone). Each one becomes an UNVERIFIED item a person has to sign off.
 - Keep a spec to at most 16 ACs. More means the feature should be split.

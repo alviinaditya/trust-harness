@@ -64,6 +64,16 @@ default_acs = [
   "Docs that describe the changed behavior are fixed in place, and no markdown file is added that the spec does not ask for.",
 ]
 
+# Proof from the running app (AC method "proof"). Off by default; see references/config.md.
+# [proof]
+# enabled = true
+# run = "dev/proof.sh {scenario} {out}"   # starts the app, saves screenshots/transcripts to {out}
+# features = "docs/features.md"            # feature map: user-facing features and their scenarios
+# max_mb = 20
+# publish = []                             # "tracker" and/or "command"
+# publish_command = ""                     # e.g. upload {dir} to the MR
+# keep = "failed"                          # all | failed | none
+
 [tracker]
 kind = "local"                       # local | mcp
 instructions = """

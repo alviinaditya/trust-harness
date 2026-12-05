@@ -5,7 +5,7 @@ Short, fixed formats. Agents produce them, and both people and later agents read
 ## Finding line (reviewers)
 
 ```
-- [<severity>] <category>/<rule> <path>:<line> — <problem>. Fix: <smallest fix>.[ Lint: <tool> <rule> — <what it matches>.]
+- [<severity>] <category>/<rule> <path>:<line> — <problem>. Fix: <smallest fix>.[ Lint: <tool> <rule> — <what it matches>[; allowed in <path>].]
 ```
 
 The `Lint:` part is optional. A reviewer adds it when a linter rule could catch every future case of the problem (see "Rules to add" below).
@@ -37,6 +37,7 @@ Evidence is one of:
 - a test: `test <file>::<test name> passed; asserts <what>`
 - a command: `` `<command>` exit 0; output shows <what> ``
 - code: `<path>:<line> <how the code meets or misses it>` (only for ACs with method `review`)
+- proof: `proof <scenario>: <file> shows <what>`
 - for UNVERIFIED: `needs human: <exact steps to check>` or `blocked: <why>`
 
 ## Verify report: `.harness/reports/<yyyy-mm-dd>-<slug>-verify.md`
@@ -62,6 +63,9 @@ Spec: `.harness/specs/<file>.md` (or "none")
 <finding lines, most severe first; "None." when empty>
 
 Dropped as unconfirmed: <n>
+
+## Proof
+<the `proof finish` lines: MANIFEST files with size and sha256, PUBLISH results, KEPT or DELETED; omit the section when no AC used proof>
 
 ## Rules to add
 <from confirmed findings marked Lint:, see below; omit the section when there are none>
@@ -105,6 +109,9 @@ Date: <yyyy-mm-dd> · Commit: `<short sha>` · Areas: <n> · Reviewers: <n> · M
 ## Rules to add
 <from confirmed findings marked Lint:, see below; omit the section when there are none>
 
+## Loop health
+<the `harness.py stats` lines: first-pass rate, fix rounds, recurring findings and lint rules>
+
 ## Acceptance criteria (if run)
 <per feature: AC table as in the verify report>
 
@@ -141,12 +148,13 @@ Date: <yyyy-mm-dd> · Reviewers: <n>
 A finding fixed once comes back with the next change; a lint rule stops it for good, at no token cost, at the line where it happens. This section lists the rules that would have caught confirmed findings:
 
 ```
-- <tool> <rule>: <what it forbids>. Message: "<what to do instead>". Catches: <finding paths, n>. Elsewhere today: <n places, or "none">.
+- <tool> <rule>: <what it forbids>. Message: "<what to do instead>". Allowed in: <the one layer that may still use it, e.g. internal/platform/clock/**, or "nowhere">. Catches: <finding paths, n>. Elsewhere today: <n places, or "none">.
 ```
 
 - Only confirmed findings marked `Lint:`. Merge findings that one rule would catch. At most 5, most occurrences first, then most severe.
 - The message says the fix, not only the ban: the agent that trips the rule reads it and corrects the code.
-- "Elsewhere today" is a grep for the same pattern outside the findings, so the user knows what turning the rule on would break.
+- "Allowed in" names the wrapper layer for an API that needs judgment: the raw call stays legal only there, and product code calls the wrapper.
+- "Elsewhere today" is a grep for the same pattern outside the findings, so the user knows what turning the rule on would break. Those copies teach the next agent the pattern, so adopting the rule includes removing them.
 
 Trend: the grade in the newest earlier audit report of the same scope, then this one (`B→C`, `=` when equal, `new` when there is none). It shows decay between audits without another file.
 

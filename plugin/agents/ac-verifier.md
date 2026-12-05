@@ -22,6 +22,7 @@ Use the AC's `method`:
 - **test**: find the test that covers it. Read the test and confirm it asserts the AC's behavior, not something nearby. A test that can't fail, or that mocks away the behavior under test, is not evidence. Run only that test, or the smallest file containing it, with the project's test runner. PASS needs a relevant assertion and a passing run.
 - **command**: run the command from `how`. PASS needs the output to show the behavior, not only exit 0.
 - **review**: trace the code path from entry point to effect. PASS needs a specific file:line chain that meets the AC, including its error and edge cases.
+- **proof**: run `<harness CLI from the brief> proof run <spec> --scenario <name>` (add `--repo <name>` in a workspace). It starts the app through the project's script and saves files. Open them: view screenshots with Read, quote the line of a small text file the CLI marks INLINE. PASS needs a file that shows the behavior the AC names; a script that exits 0 proves nothing by itself. Evidence: `proof <scenario>: <file> shows <what>`. Run proofs one at a time.
 - **manual**: don't guess. Mark it UNVERIFIED and write exact steps for a person to check it in under five minutes.
 
 If the method given can't decide the AC but another cheap one can, use that and say so. If something blocks you (a missing service, credentials), mark it UNVERIFIED with `blocked: <why>`.
@@ -30,7 +31,7 @@ FAIL means you have evidence it is not met: a failing test, wrong output, or a c
 
 ## Limits
 
-- Never edit, create, or delete project files. Commands may only read, or write to temp and test locations the project's test setup uses.
+- Never edit, create, or delete project files (`proof run` writing to the harness proof folder is fine). Commands may only read, or write to temp and test locations the project's test setup uses.
 - Other verifiers may run at the same time. If the brief gives an isolation recipe, use it for every test run and clean up what it creates. Without one, don't create databases or other shared state yourself.
 - Don't run migrations against non-test databases, deploys, `git push`, package installs, or destructive commands.
 - Keep command output out of your reply. Quote at most one line per AC as evidence.

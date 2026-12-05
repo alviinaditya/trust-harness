@@ -12,7 +12,8 @@ It works with any tech stack. The stack-specific parts (linters, test runners, b
 | Is it free of bloat and over-engineering? | rubric category `bloat` (abstractions with one caller, duplication, speculative options) |
 | Does it follow best practice? | rubric `practice` plus any best-practice skills or guides you register |
 | Does it follow the naming conventions? | `harness.py naming` (files and folders) plus rubric `naming` (identifiers) |
-| Does each feature meet its acceptance criteria? | `ac-verifier` subagent: PASS, FAIL, or UNVERIFIED per criterion, with evidence |
+| Does each feature meet its acceptance criteria? | `ac-verifier` subagent: PASS, FAIL, or UNVERIFIED per criterion, with evidence; with `[proof]` on, it runs the real app through your proof script and looks at the screenshots or transcripts it saves |
+| Is the loop getting better? | `harness.py stats`: how many specs pass on the first verify, fix rounds, and findings that keep coming back (corrected twice: make it a lint rule) |
 | Do the docs still match the code, without piling up? | rubric `docs`: a doc the change made wrong, and markdown nobody asked for (summaries, notes, recaps), are findings; verify reports open with a 5-line "Read this first" path through the change, and audits show each grade's trend |
 | Is the git repository tidy? | `harness.py git`: commit format (subject, scope, footers, the spec's card reference), WIP commits, oversized commits, branch names, junk files, large files, secrets, dirty tree |
 | Do the automated checks pass? | `harness.py checks`: every command step you register |
@@ -28,7 +29,7 @@ It works with any tech stack. The stack-specific parts (linters, test runners, b
 /trust-harness:audit --context      the text agents read: what to delete, enforce, or keep
 ```
 
-1. **Plan.** The agent restates the goal, proposes the smallest design, and drafts acceptance criteria (ACs). Each AC names how it is checked: `test`, `command`, `review`, or `manual`. One click accepts them all; "Choose which to keep" lets you tick the ones you want, and you can type your own. The result is a spec in `.harness/specs/`.
+1. **Plan.** The agent restates the goal, proposes the smallest design, and drafts acceptance criteria (ACs). Each AC names how it is checked: `test`, `command`, `review`, `proof` (the running app, when `[proof]` is on), or `manual`. One click accepts them all; "Choose which to keep" lets you tick the ones you want, and you can type your own. The result is a spec in `.harness/specs/`.
 2. **Build.** The session orchestrates and `builder` subagents write the code. There is one builder per task. A large task is split into builders that own disjoint files and run in parallel. After each batch, the session runs the steps marked `on = ["build"]` once, sends failures back to a fresh builder, and commits per the project's policy. Nobody passes a check by skipping tests or disabling lint rules.
 3. **Verify.** Scripts run the gates first. Then fresh subagents that didn't write the code review the diff against the rubric and your registered skills, and the AC verifier decides each AC with evidence. The main agent re-reads every serious finding before it reports it. The verdict is PASS, FAIL, or INCOMPLETE; UNVERIFIED never counts as a pass. Findings a linter could catch come with a "Rules to add" list, so a mistake is fixed once and then blocked for good.
 4. **Audit.** For code that already exists: the same lenses, split across areas, with ACs optionally derived from your docs. The report grades each question A to D.

@@ -1,6 +1,6 @@
 {
   "name": "trust-harness",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Plan, build, and verify features against user-approved acceptance criteria, with deterministic gates and independent reviewers. Stack-agnostic; extend it with one config entry per tool or skill.",
   "license": "MIT",
   "keywords": [

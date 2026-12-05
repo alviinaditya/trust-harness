@@ -28,7 +28,7 @@ One file per project, in TOML. `templates/config.toml` is the starting point, an
 | (cache) | — | `checks` remembers each passing step per code state (HEAD + uncommitted diff + untracked files) and command, and prints `PASS <id> (cached ...)` instead of rerunning. Failures are never cached. `--no-cache` forces a run. |
 | `checks.tail_lines` | `25` | Lines of failure output printed; the full log goes to `.harness/logs/<id>.log`. |
 | `build.commit` | `"never"` | `never`: leave committing to the user. `per-task`: one commit per finished task, following conventions. `ask`: ask once per build. |
-| `build.max_parallel` | `3` | Upper bound on builder subagents started at once. |
+| `build.max_parallel` | `3` | Upper bound on builder subagents started at once. Raise it only when `harness.py stats` shows most specs passing on the first verify: more builders multiply the mistakes as much as the work. |
 | `verify.fail_on` | `"major"` | Lowest confirmed finding severity that fails verify. |
 | `verify.isolation` | `""` | How a verifier gets its own test state (database, Redis db) when several run at once. `{n}` is replaced with a per-verifier number. Empty: verifiers that run tests are started one at a time. |
 | `review.max_parallel` | `3` | Upper bound on reviewer subagents started at once. |
@@ -36,6 +36,14 @@ One file per project, in TOML. `templates/config.toml` is the starting point, an
 | `models.reviewer` | `"opus"` | Model for `quality-reviewer`. Triage drops a reviewer's false findings, but nothing catches what it misses, so it runs on the strong model. |
 | `models.verifier` | `"opus"` | Model for `ac-verifier`; `"inherit"` uses the session's model. |
 | `plan.default_acs` | see template | ACs checked for every spec. Plan keeps those that apply to the change and lists the rest as skipped, with a reason. Phrase them so that applicability is easy to judge. |
+| `proof.enabled` | `false` | Turns on AC method `proof`: the real app runs and saves files that a verifier looks at. Off: plan never offers it. |
+| `proof.run` | — | The project's script. `{scenario}` and `{out}` (an empty folder to write files into) are filled in; `{workspace}` is the workspace root. It starts what it needs, saves screenshots, transcripts, or logs, and exits non-zero when the scenario breaks. Use seed or fake data: proof files may be published. |
+| `proof.features` | — | Path of a feature map (features as users see them, each with its scenario name). Plan picks proof scenarios from it. |
+| `proof.timeout` | `300` | Seconds for one scenario, and for the publish command. |
+| `proof.max_mb` | `20` | A scenario saving more fails. |
+| `proof.publish` | `[]` | Where proof goes after verify, besides the local folder: `"tracker"` (tracker event `proof`) and/or `"command"` (`publish_command`, e.g. a script that uploads to the PR or MR). |
+| `proof.publish_command` | — | Shell command; `{dir}` is the spec's proof folder, `{spec}` the spec path. |
+| `proof.keep` | `"failed"` | Local files after verify: `all` keeps them, `failed` deletes them after a PASS, `none` always deletes them. Nothing is deleted when publishing failed. The report keeps a manifest (names, sizes, sha256) either way. Files live in `.harness/proof/<spec>/<scenario>/`, which git must ignore. |
 | `tracker.kind` | `"local"` | `local`: specs only. `mcp`: also mirror to a task tracker (below). |
 | `tracker.instructions` | `""` | How to talk to the tracker, in plain English. |
 
@@ -129,7 +137,7 @@ run = "pytest -q"
 
 ## Tracker (`tracker.kind = "mcp"`)
 
-The spec file stays the source of truth for verify. The tracker mirrors it at four events: `plan`, `build-start`, `task-done`, `verify`. Two more are optional: `build-gate` (build runs it first; it reads the card and says GO or STOP, for a team that only builds cards someone moved to a ready column) and `link` (plan runs it instead of `plan` when the user starts from an existing card). `instructions` says, in plain English, which MCP tools to call at each event, and the skills follow it. The plugin has no code for any particular tracker: any board or issue tracker with an MCP server works (Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo), and switching trackers means rewriting `instructions`. `/trust-harness:init` can write them for you from the tools of a connected tracker server. The examples below are recipes, not defaults.
+The spec file stays the source of truth for verify. The tracker mirrors it at four events: `plan`, `build-start`, `task-done`, `verify`. Three more are optional: `proof` (verify runs it when `proof.publish` includes `tracker`: attach the proof files to the card if the tracker's tools can, else comment the manifest), `build-gate` (build runs it first; it reads the card and says GO or STOP, for a team that only builds cards someone moved to a ready column) and `link` (plan runs it instead of `plan` when the user starts from an existing card). `instructions` says, in plain English, which MCP tools to call at each event, and the skills follow it. The plugin has no code for any particular tracker: any board or issue tracker with an MCP server works (Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo), and switching trackers means rewriting `instructions`. `/trust-harness:init` can write them for you from the tools of a connected tracker server. The examples below are recipes, not defaults.
 
 Generic kanban board:
 
@@ -164,6 +172,7 @@ build-start:  update_task_status <doing slug>.
 task-done:    create_task_comment "[<repo>] T<n> done: <task text>".
 verify:       create_task_comment with the verdict line and report path;
               update_task_status <done slug> on PASS, <review slug> on INCOMPLETE; leave it on FAIL.
+proof:        create_task_comment with the proof manifest and folder (or attach the files, if a tool takes uploads).
 """
 ```
 

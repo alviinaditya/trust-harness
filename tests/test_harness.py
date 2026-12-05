@@ -250,6 +250,73 @@ class HarnessTest(unittest.TestCase):
         _, out = self.run_cli("git")
         self.assertNotIn("without the footer", out)
 
+    PROOF_SPEC_AC = "- [ ] AC-2: the page shows the total\n  - method: proof\n  - how: scenario home: the page reads Total 3\n  - source: agent\n"
+
+    def use_proof(self, **settings):
+        lines = "".join(f"{k} = {v}\n" for k, v in settings.items())
+        self.write(".harness/config.toml", CONFIG.replace("[naming]", "[proof]\n" + lines + "\n[naming]"))
+
+    def test_proof_runs_the_script_and_finish_keeps_or_deletes_by_verdict(self):
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC + self.PROOF_SPEC_AC)
+        code, out = self.run_cli("spec-check", "thing")
+        self.assertIn("method proof, but [proof] is off", out)
+        self.write("proof.sh", "echo \"Total 3\" > \"$2/page.txt\"; printf 'x%.0s' $(seq 1 5000) > \"$2/shot.png\"\n")
+        self.use_proof(enabled="true", run='"sh proof.sh {scenario} {out}"', keep='"failed"')
+        self.assertEqual(self.run_cli("spec-check", "thing")[0], 0)
+        code, out = self.run_cli("proof", "run", "thing", "--scenario", "home")
+        self.assertEqual(code, 0, out)
+        self.assertIn("PROOF home PASS", out)
+        self.assertRegex(out, r"page.txt 8 B sha256:[0-9a-f]{16}")
+        self.assertIn("INLINE page.txt, run.log", out)
+        folder = self.root / ".harness/proof/thing"
+        _, out = self.run_cli("proof", "finish", "thing", "--verdict", "FAIL")
+        self.assertIn("KEPT", out)
+        self.assertTrue(folder.exists())
+        _, out = self.run_cli("proof", "finish", "thing", "--verdict", "PASS")
+        self.assertIn("home/shot.png 5000 B", out)
+        self.assertIn("DELETED", out)
+        self.assertFalse(folder.exists())
+
+    def test_proof_fails_over_the_size_cap_and_never_deletes_an_unpublished_copy(self):
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC)
+        self.write("proof.sh", "head -c 2000000 /dev/zero > \"$2/video.webm\"\n")
+        self.use_proof(enabled="true", run='"sh proof.sh {scenario} {out}"', max_mb="1", keep='"none"',
+                       publish='["tracker", "command"]', publish_command='"exit 4"')
+        code, out = self.run_cli("proof", "run", "thing", "--scenario", "big")
+        self.assertEqual(code, 1)
+        self.assertIn("over proof.max_mb = 1", out)
+        code, out = self.run_cli("proof", "finish", "thing", "--verdict", "PASS")
+        self.assertEqual(code, 2)
+        self.assertIn("big/video.webm 2000000 B", out)
+        self.assertIn("NEXT fire tracker event `proof`", out)
+        _, out = self.run_cli("proof", "finish", "thing", "--verdict", "PASS", "--tracker", "ok")
+        self.assertIn("PUBLISH command FAILED (exit 4)", out)
+        self.assertIn("KEPT", out)
+        self.assertTrue((self.root / ".harness/proof/thing/big/video.webm").exists())
+        code, out = self.run_cli("proof", "run", "thing", "--scenario", "Bad Name")
+        self.assertIn("scenario names use", out)
+
+    def test_stats_counts_first_pass_fix_rounds_and_recurring_findings(self):
+        def report(name, spec, verdict, findings="", rules="", fix=False):
+            body = (f"# Verify\n\nVerdict: **{verdict}** · State: `s`\nSpec: `.harness/specs/{spec}.md`\n\n"
+                    f"## Findings (confirmed)\n{findings}\n## Rules to add\n{rules}\n")
+            if fix:
+                body += "## Fix round\nVerdict after fix: **PASS** · State: `t`\n"
+            self.write(f".harness/reports/{name}.md", body)
+        dup = "- [major] bloat/B3 src/a.py:1 — copy. Fix: reuse.\n"
+        lint = "- ruff TID251: bans time.time. Message: \"use clock.now\". Catches: 1.\n"
+        report("2026-01-01-a-verify", "2026-01-01-a", "PASS")
+        report("2026-01-02-b-verify", "2026-01-02-b", "FAIL", dup, lint, fix=True)
+        report("2026-01-03-c-verify", "2026-01-03-c", "FAIL", dup, lint)
+        report("2026-01-04-c-verify", "2026-01-03-c", "PASS")
+        code, out = self.run_cli("stats")
+        self.assertEqual(code, 0, out)
+        self.assertIn("STATS 3 spec(s), 4 verify report(s)", out)
+        self.assertIn("FIRST-PASS 1/3 (33%)", out)
+        self.assertIn("FIX ROUNDS per spec: avg 0.7, max 1", out)
+        self.assertIn("bloat/B3: 2 specs", out)
+        self.assertIn("ruff TID251: 2 specs", out)
+
     def test_naming_uses_rules_dirs_and_conventional_names(self):
         self.write("src/MyModule.py", "")
         self.write("src/user-card.tsx", "")
@@ -546,6 +613,20 @@ class WorkspaceTest(unittest.TestCase):
         _, out = self.run_cli("--repo", "api", "git")
         self.assertIn("commit scopes not in conventions.commit_scopes: 1", out)
         self.assertIn("(shared)", out)
+
+    def test_workspace_proof_runs_a_workspace_script_and_warns_when_not_ignored(self):
+        self.write(self.ws, ".harness/workspace.toml", WORKSPACE.replace(
+            "[checks]", "[proof]\nenabled = true\nrun = \"sh {workspace}/dev/proof.sh {scenario} {out}\"\n\n[checks]"))
+        self.write(self.ws, "dev/proof.sh", "pwd > \"$2/where.txt\"\n")
+        self.write(self.ws, ".harness/specs/2026-01-01-x.md", "---\ntitle: X\nstatus: approved\ncreated: 2026-01-01\nbase: main\n---\n")
+        code, out = self.run_cli("--repo", "api", "proof", "run", "x", "--scenario", "install")
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARN this proof folder is not ignored", out)
+        where = self.ws / ".harness/proof/x/install/where.txt"
+        self.assertEqual(where.read_text().strip(), str(self.ws / "projects/api"))
+        self.write(self.ws, ".gitignore", "projects/\n.harness/**/proof/\n")
+        _, out = self.run_cli("proof", "run", "x", "--scenario", "install")
+        self.assertNotIn("not ignored", out)
 
     def test_worktree_outside_the_workspace_still_finds_it(self):
         repo = self.ws / "projects/api"

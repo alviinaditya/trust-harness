@@ -16,6 +16,8 @@ Subcommands:
   spec-check a spec's structure: frontmatter, sections, task and AC format
   report-path the next free report path, so a report never overwrites another
   context    agent-facing text (CLAUDE.md, rules, skills, docs) by when it loads, with token estimates
+  proof      run the project's proof script for a scenario (run), then publish and clean up (finish)
+  stats      loop health from verify reports: first-pass rate, fix rounds, recurring findings
 
 Workspace mode: a folder whose .harness/workspace.toml lists several git repos
 (see references/config.md). --repo picks the repo to act on; each repo's config
@@ -31,6 +33,8 @@ import argparse
 import fnmatch
 import hashlib
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -812,7 +816,7 @@ def cmd_where(args: argparse.Namespace) -> int:
 
 
 SPEC_STATUSES = {"draft", "approved", "in-progress", "verified", "failed", "derived"}
-AC_METHODS = {"test", "command", "review", "manual"}
+AC_METHODS = {"test", "command", "review", "manual", "proof"}
 AC_SOURCES = {"agent", "user", "default"}
 
 
@@ -860,6 +864,8 @@ def spec_problems(path: Path, workspace: Path | None) -> list[str]:
             problems.append(f"{ac}: method must be one of {sorted(AC_METHODS)}")
         if not re.search(r"^\s+- how: *\S", block, re.M):
             problems.append(f"{ac}: 'how' is missing")
+        elif method and method.group(1) == "proof" and not re.search(r"^\s+- how: *scenario [a-z0-9._-]+:", block, re.M):
+            problems.append(f"{ac}: a proof AC's how starts with 'scenario <name>:'")
         source = re.search(r"^\s+- source: *(\S+)", block, re.M)
         if not source or source.group(1) not in AC_SOURCES:
             problems.append(f"{ac}: source must be one of {sorted(AC_SOURCES)}")
@@ -872,7 +878,10 @@ def cmd_spec_check(args: argparse.Namespace) -> int:
     membership = workspace_of(root)
     problems = spec_problems(path, membership[0] if membership else find_workspace(Path.cwd()))
     print(f"SPEC {path}")
-    footer = commit_ref(soft_config(root).get("conventions", {}), path)
+    config = soft_config(root)
+    if "- method: proof" in path.read_text(encoding="utf-8") and not config.get("proof", {}).get("enabled"):
+        problems.append("an AC uses method proof, but [proof] is off in the config")
+    footer = commit_ref(config.get("conventions", {}), path)
     if footer:
         print(f"COMMIT FOOTER {footer}")
     report("problems", problems)
@@ -894,6 +903,185 @@ def cmd_report_path(args: argparse.Namespace) -> int:
     while path.exists():
         path, n = folder / f"{stem}-{n}.md", n + 1
     print(path)
+    return 0
+
+
+# ---------------------------------------------------------------- proof
+
+PROOF_KEEP = {"all", "failed", "none"}
+PROOF_TARGETS = {"tracker", "command"}
+INLINE_SUFFIXES = {".txt", ".log", ".json", ".http", ".md", ".har", ".yaml", ".yml"}
+
+
+def proof_settings(root: Path) -> dict:
+    proof = soft_config(root).get("proof", {})
+    if not proof.get("enabled"):
+        die("proof is off: set [proof] enabled = true and run = \"<script> {scenario} {out}\" in the config")
+    if not proof.get("run"):
+        die("[proof] run is empty: the project's script that starts the app and writes proof to {out}")
+    if proof.get("keep", "failed") not in PROOF_KEEP:
+        die(f"[proof] keep must be one of {sorted(PROOF_KEEP)}")
+    unknown = set(proof.get("publish", [])) - PROOF_TARGETS
+    if unknown:
+        die(f"[proof] publish: unknown target(s) {sorted(unknown)}; use {sorted(PROOF_TARGETS)}")
+    if "command" in proof.get("publish", []) and not proof.get("publish_command"):
+        die("[proof] publish has \"command\" but publish_command is empty")
+    return proof
+
+
+def run_shell(command: str, cwd: Path, timeout: int) -> tuple[str, int]:
+    try:
+        result = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        return result.stdout + result.stderr, result.returncode
+    except subprocess.TimeoutExpired as error:
+        partial = b"".join(x if isinstance(x, bytes) else (x or "").encode() for x in (error.stdout, error.stderr))
+        return partial.decode(errors="replace") + "\nTIMEOUT", -1
+
+
+def fill(template: str, values: dict[str, str]) -> str:
+    for key, value in values.items():
+        template = template.replace("{" + key + "}", shlex.quote(value))
+    return template
+
+
+def proof_folder(root: Path, spec: Path) -> Path:
+    return harness_home(root) / "proof" / spec_slug(spec)
+
+
+def manifest(folder: Path) -> list[tuple[str, int, str]]:
+    return [(str(f.relative_to(folder)), f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()[:16])
+            for f in sorted(folder.rglob("*")) if f.is_file()]
+
+
+def print_manifest(rows: list[tuple[str, int, str]]) -> None:
+    for name, size, digest in rows:
+        print(f"  {name} {size} B sha256:{digest}")
+
+
+def cmd_proof_run(args: argparse.Namespace) -> int:
+    root = repo_root()
+    proof = proof_settings(root)
+    spec = find_spec(root, args.spec)
+    if not re.fullmatch(r"[a-z0-9._-]+", args.scenario):
+        die("scenario names use a-z, 0-9, '.', '_', '-'")
+    out = proof_folder(root, spec) / args.scenario
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    workspace = (workspace_of(root) or (root, None))[0]
+    command = fill(proof["run"], {"scenario": args.scenario, "out": str(out), "workspace": str(workspace)})
+    started = time.monotonic()
+    output, code = run_shell(command, root, proof.get("timeout", 300))
+    (out / "run.log").write_text(f"$ {command}\n{output}")
+    rows = manifest(out)
+    total_mb = sum(size for _, size, _ in rows) / 1_048_576
+    limit = proof.get("max_mb", 20)
+    ok = code == 0 and total_mb <= limit
+    print(f"PROOF {args.scenario} {'PASS' if ok else 'FAIL'} ({time.monotonic() - started:.1f}s, exit {code}, "
+          f"{total_mb:.1f} MB)")
+    print(f"DIR {out}")
+    print_manifest(rows)
+    inline = [name for name, size, _ in rows if Path(name).suffix in INLINE_SUFFIXES and size <= 4096]
+    if inline:
+        print("INLINE " + ", ".join(inline) + " (small text: quote it in the report)")
+    if total_mb > limit:
+        print(f"FAIL proof is {total_mb:.1f} MB, over proof.max_mb = {limit}")
+    if code != 0:
+        print("  | " + tail(output, 15).replace("\n", "\n  | "))
+    ignored = subprocess.run(["git", "check-ignore", "-q", str(out / "run.log")], cwd=out, capture_output=True)
+    if ignored.returncode == 1:
+        print("WARN this proof folder is not ignored by git: add `.harness/**/proof/` to .gitignore")
+    return 0 if ok else 1
+
+
+def cmd_proof_finish(args: argparse.Namespace) -> int:
+    root = repo_root()
+    proof = proof_settings(root)
+    spec = find_spec(root, args.spec)
+    folder = proof_folder(root, spec)
+    if not folder.exists():
+        print("PROOF none")
+        return 0
+    print(f"MANIFEST {folder}")
+    print_manifest(manifest(folder))
+    targets = proof.get("publish", [])
+    published = True
+    if "tracker" in targets:
+        if not args.tracker:
+            print("NEXT fire tracker event `proof` with the manifest above, then rerun with --tracker ok|failed")
+            return 2
+        print(f"PUBLISH tracker {args.tracker.upper()}")
+        published &= args.tracker == "ok"
+    if "command" in targets:
+        command = fill(proof["publish_command"], {"dir": str(folder), "spec": str(spec)})
+        output, code = run_shell(command, root, proof.get("timeout", 300))
+        print(f"PUBLISH command {'OK' if code == 0 else 'FAILED'} (exit {code})")
+        if code != 0:
+            print("  | " + tail(output, 10).replace("\n", "\n  | "))
+        published &= code == 0
+    keep = proof.get("keep", "failed")
+    remove = keep == "none" or (keep == "failed" and args.verdict == "PASS")
+    if remove and not published:
+        print(f"KEPT {folder} (publishing failed; the local copy is the only one)")
+    elif remove:
+        shutil.rmtree(folder)
+        print(f"DELETED {folder} (keep = {keep}, verdict {args.verdict})")
+    else:
+        print(f"KEPT {folder} (keep = {keep}, verdict {args.verdict})")
+    return 0
+
+
+# ---------------------------------------------------------------- stats
+
+FINDING_RULE = re.compile(r"^- \[(\w+)\] ([\w-]+/[\w-]+) ")
+RULE_TO_ADD = re.compile(r"^- (.+?): ")
+
+
+def report_sections(text: str) -> dict[str, str]:
+    parts = re.split(r"^## (.+)$", text, flags=re.M)
+    return {parts[i].strip().lower(): parts[i + 1] for i in range(1, len(parts) - 1, 2)}
+
+
+def cmd_stats(args: argparse.Namespace) -> int:
+    root = repo_root()
+    folder = harness_home(root) / "reports"
+    runs: dict[str, list[dict]] = {}
+    for path in sorted(folder.glob("*-verify*.md")):
+        text = path.read_text(encoding="utf-8")
+        verdict = REPORT_VERDICT.search(text)
+        if not verdict:
+            continue
+        spec = re.search(r"^Spec: `([^`]+)`", text, re.M)
+        key = Path(spec.group(1)).stem if spec else re.sub(r"-verify(-\d+)?$", "", path.stem)
+        sections = report_sections(text)
+        runs.setdefault(key, []).append({
+            "report": path.name,
+            "pass": verdict.group(1) == "PASS",
+            "fix_rounds": len(re.findall(r"^## Fix round", text, re.M)),
+            "rules": {m.group(2) for line in sections.get("findings (confirmed)", "").splitlines()
+                      if (m := FINDING_RULE.match(line.strip()))},
+            "lint": {m.group(1) for line in sections.get("rules to add", "").splitlines()
+                     if (m := RULE_TO_ADD.match(line.strip()))},
+        })
+    specs = list(runs.items())[-args.last:]
+    if not specs:
+        print("STATS no verify reports yet")
+        return 0
+    first_pass = sum(1 for _, reports in specs if reports[0]["pass"] and reports[0]["fix_rounds"] == 0)
+    # A new verify after a non-PASS one is a fix round; a forced rerun after a PASS is not.
+    rounds = [sum(not prev["pass"] for prev in reports[:-1]) + sum(r["fix_rounds"] for r in reports)
+              for _, reports in specs]
+    print(f"STATS {len(specs)} spec(s), {sum(len(r) for _, r in specs)} verify report(s)")
+    print(f"FIRST-PASS {first_pass}/{len(specs)} ({100 * first_pass // len(specs)}%): PASS on the first verify, no fix round")
+    print(f"FIX ROUNDS per spec: avg {sum(rounds) / len(rounds):.1f}, max {max(rounds)}")
+    for title, field in (("findings", "rules"), ("proposed lint rules", "lint")):
+        seen: dict[str, list[str]] = {}
+        for key, reports in specs:
+            for item in set().union(*(r[field] for r in reports)):
+                seen.setdefault(item, []).append(key)
+        recurring = sorted(((k, v) for k, v in seen.items() if len(v) >= 2), key=lambda kv: -len(kv[1]))
+        print(f"{'WARN' if recurring else 'OK  '} recurring {title} (in 2+ specs): {len(recurring)}")
+        for item, keys in recurring[:MAX_LISTED]:
+            print(f"     {item}: {len(keys)} specs ({', '.join(keys[-3:])})")
     return 0
 
 
@@ -1092,6 +1280,22 @@ def main() -> int:
     p = sub.add_parser("spec-check", help="check a spec's structure")
     p.add_argument("spec", help="spec path or file name")
     p.set_defaults(func=cmd_spec_check)
+
+    p = sub.add_parser("proof", help="proof of a spec's scenario from the running app")
+    proof_sub = p.add_subparsers(dest="proof_command", required=True)
+    q = proof_sub.add_parser("run", help="run the proof script for one scenario")
+    q.add_argument("spec", help="spec path, slug, or tracker card id")
+    q.add_argument("--scenario", required=True)
+    q.set_defaults(func=cmd_proof_run)
+    q = proof_sub.add_parser("finish", help="print the manifest, publish, and apply proof.keep")
+    q.add_argument("spec", help="spec path, slug, or tracker card id")
+    q.add_argument("--verdict", choices=["PASS", "FAIL", "INCOMPLETE"], required=True)
+    q.add_argument("--tracker", choices=["ok", "failed"], help="outcome of the tracker event `proof`")
+    q.set_defaults(func=cmd_proof_finish)
+
+    p = sub.add_parser("stats", help="loop health from verify reports")
+    p.add_argument("--last", type=int, default=20, help="most recent specs to count")
+    p.set_defaults(func=cmd_stats)
 
     p = sub.add_parser("report-path", help="print the next free report path")
     p.add_argument("--kind", choices=["verify", "audit"], required=True)
