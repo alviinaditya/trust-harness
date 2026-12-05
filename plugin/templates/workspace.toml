@@ -13,6 +13,9 @@ repos = ["projects/*/*"]
 commit_pattern = '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: \S'
 commit_language = "en"
 branch_pattern = '^(main|master|develop|(feat|fix|refactor|docs|chore|test|perf|ci)/[a-z0-9._-]+)$'
+# commit_scopes = ["api", "web"]        # allowed type(scope) scopes; per repo in a workspace
+# commit_footers = ["Refs", "BREAKING CHANGE"]   # any other footer (Co-Authored-By, ...) is flagged
+# commit_ref = "Refs: {tracker_ref}"     # footer each commit of a spec carries
 rules = """
 """
 

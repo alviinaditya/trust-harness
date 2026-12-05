@@ -14,7 +14,7 @@ It works with any tech stack. The stack-specific parts (linters, test runners, b
 | Does it follow the naming conventions? | `harness.py naming` (files and folders) plus rubric `naming` (identifiers) |
 | Does each feature meet its acceptance criteria? | `ac-verifier` subagent: PASS, FAIL, or UNVERIFIED per criterion, with evidence |
 | Do the docs still match the code, without piling up? | rubric `docs`: a doc the change made wrong, and markdown nobody asked for (summaries, notes, recaps), are findings; verify reports open with a 5-line "Read this first" path through the change, and audits show each grade's trend |
-| Is the git repository tidy? | `harness.py git`: commit format, WIP commits, oversized commits, branch names, junk files, large files, secrets, dirty tree |
+| Is the git repository tidy? | `harness.py git`: commit format (subject, scope, footers, the spec's card reference), WIP commits, oversized commits, branch names, junk files, large files, secrets, dirty tree |
 | Do the automated checks pass? | `harness.py checks`: every command step you register |
 
 ## Workflow

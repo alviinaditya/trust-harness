@@ -17,7 +17,7 @@ Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPA
 
 ## 1. Pick up the spec
 
-- Use the spec named in the argument: a path, a slug, or a tracker card id (`spec-check` resolves it and prints `SPEC <path>`). Otherwise use the newest `.harness/specs/*.md` with status `approved` or `in-progress`. If there is none, offer `/trust-harness:plan`.
+- Use the spec named in the argument: a path, a slug, or a tracker card id (`spec-check` resolves it and prints `SPEC <path>`, plus `COMMIT FOOTER <line>` when commits must reference the card). Otherwise use the newest `.harness/specs/*.md` with status `approved` or `in-progress`. If there is none, offer `/trust-harness:plan`.
 - Run `harness.py spec-check <spec>`; fix format problems it prints before building (they are format, not scope).
 - If `tracker.instructions` defines `build-gate`, run it now, before changing anything. STOP: tell the user the card and its status in one line and end. Can't read it (no `tracker_ref`, tool error): ask once whether to build anyway, "Don't build" recommended.
 - Read the whole spec and `.harness/config.toml`: `conventions`, `naming`, `build.commit`, and the `project.docs` relevant to the tasks.
@@ -41,7 +41,7 @@ Waiting for subagents: their results arrive by themselves as notifications. Don'
 3. **Check the result yourself, cheaply**: `git diff --stat`, and confirm every builder stayed inside its files. Read the diff only where a report or the stat looks off. The full review happens in verify.
 4. **Run the fast gate once for the batch**: `harness.py checks --on build`. On failure, start a fresh builder for the failing unit with the original brief plus the failure tail. After 2 failed fix rounds, stop and tell the user what is failing.
 5. **Record**: tick the finished tasks in the spec, fire tracker event `task-done` when `tracker.kind = "mcp"`, and log deviations from the builders' NOTES as one line each under `## Notes`.
-6. **Commit** when `build.commit = "per-task"`: one commit per finished task, with only that task's files, in the project's commit format. If it's `ask`, ask once at the start of the build and remember the answer.
+6. **Commit** when `build.commit = "per-task"`: one commit per finished task, with only that task's files, in the project's commit format: a scope from `conventions.commit_scopes` when set, a blank line after the subject, and the `COMMIT FOOTER` line as the last paragraph. When `conventions.commit_footers` is set, it is the whole list of footers allowed: leave out any other trailer, including attribution lines. If it's `ask`, ask once at the start of the build and remember the answer.
 
 If the plan turns out to be wrong (a task is impossible, or an AC conflicts with the code), stop and tell the user what was found and what you propose. Don't silently change the scope.
 

@@ -543,19 +543,50 @@ def run_steps(args: argparse.Namespace, root: Path, config: dict, files: list[st
 
 # ---------------------------------------------------------------- git hygiene
 
+FOOTER_LINE = re.compile(r"^([A-Za-z][\w-]*(?: [A-Za-z][\w-]*)?)(?:: | #)\S")
+SUBJECT_SCOPE = re.compile(r"^\w+\(([^)]*)\)!?:")
+
+
+def message_footer(message: str) -> list[str]:
+    """Footer lines (`Token: value`) of a commit message: its last paragraph, when that starts with one."""
+    paragraphs = [p for p in re.split(r"\n\s*\n", message.strip()) if p.strip()]
+    if len(paragraphs) < 2 or not FOOTER_LINE.match(paragraphs[-1]):
+        return []
+    return [line for line in paragraphs[-1].splitlines() if FOOTER_LINE.match(line)]
+
+
 def commit_log(root: Path, rev_range: list[str]) -> list[dict]:
-    raw = git("log", "--format=%x1e%h%x1f%P%x1f%s", "--name-only", *rev_range, cwd=root)
+    raw = git("log", "--format=%x1e%h%x1f%P%x1f%s%x1f%B%x1d", "--name-only", *rev_range, cwd=root)
     commits = []
     for record in raw.split("\x1e")[1:]:
-        header, _, body = record.partition("\n")
-        short_hash, parents, subject = header.split("\x1f", 2)
+        header, _, files = record.partition("\x1d")
+        short_hash, parents, subject, message = header.split("\x1f", 3)
         commits.append({
             "hash": short_hash,
             "merge": len(parents.split()) > 1,
             "subject": subject,
-            "files": len([line for line in body.splitlines() if line.strip()]),
+            "joined": "\n" in message.strip().split("\n\n", 1)[0],
+            "footer": message_footer(message),
+            "files": len([line for line in files.splitlines() if line.strip()]),
         })
     return commits
+
+
+def soft_config(root: Path) -> dict:
+    """The repo's config, or only the workspace's shared tables when it has none (the workspace root)."""
+    return load_config(root, None) if (harness_dir(root) / "config.toml").exists() else workspace_base(root)
+
+
+def spec_field(spec: Path, key: str) -> str:
+    found = re.search(rf"^{key}:[ \t]*['\"]?([^'\"\n]*?)['\"]?[ \t]*$", frontmatter(spec.read_text(encoding="utf-8")), re.M)
+    value = found.group(1).strip() if found else ""
+    return "" if value.startswith("<") else value
+
+
+def commit_ref(conventions: dict, spec: Path) -> str:
+    """The footer line every commit of this spec carries (conventions.commit_ref with the card id), or ''."""
+    template, ref = conventions.get("commit_ref", ""), spec_field(spec, "tracker_ref")
+    return template.replace("{tracker_ref}", ref) if template and ref else ""
 
 
 def report(title: str, problems: list[str]) -> int:
@@ -590,6 +621,27 @@ def cmd_git(args: argparse.Namespace) -> int:
         bad = [f"{c['hash']} {c['subject']}" for c in commits
                if not c["merge"] and not c["subject"].startswith("Revert ") and not regex.search(c["subject"])]
         problems += report("commit subjects not matching conventions.commit_pattern", bad)
+
+    authored = [c for c in commits if not c["merge"] and not c["subject"].startswith("Revert ")]
+    joined = [f"{c['hash']} {c['subject']}" for c in authored if c["joined"]]
+    problems += report("commit subjects not followed by a blank line", joined)
+
+    scopes = conventions.get("commit_scopes", [])
+    if scopes:
+        found = [(c, SUBJECT_SCOPE.match(c["subject"])) for c in authored]
+        bad = [f"{c['hash']} ({m.group(1)}) {c['subject']}" for c, m in found if m and m.group(1) not in scopes]
+        problems += report("commit scopes not in conventions.commit_scopes", bad)
+
+    allowed = conventions.get("commit_footers")
+    if allowed is not None:
+        bad = [f"{c['hash']} {line}" for c in authored for line in c["footer"]
+               if FOOTER_LINE.match(line).group(1) not in allowed]
+        problems += report("commit footers not in conventions.commit_footers", bad)
+
+    expected = commit_ref(conventions, find_spec(root, args.spec)) if args.spec else ""
+    if expected:
+        missing = [f"{c['hash']} {c['subject']}" for c in authored if expected not in c["footer"]]
+        problems += report(f"commits without the footer '{expected}'", missing)
 
     wip = [f"{c['hash']} {c['subject']}" for c in commits if WIP_SUBJECT.search(c["subject"])]
     problems += report("WIP/fixup/temporary commits", wip)
@@ -820,6 +872,9 @@ def cmd_spec_check(args: argparse.Namespace) -> int:
     membership = workspace_of(root)
     problems = spec_problems(path, membership[0] if membership else find_workspace(Path.cwd()))
     print(f"SPEC {path}")
+    footer = commit_ref(soft_config(root).get("conventions", {}), path)
+    if footer:
+        print(f"COMMIT FOOTER {footer}")
     report("problems", problems)
     print(f"RESULT {'FAIL' if problems else 'PASS'}")
     return 1 if problems else 0
@@ -1013,6 +1068,7 @@ def main() -> int:
     p = sub.add_parser("git", help="repository hygiene report")
     p.add_argument("--base", help="base ref (default: project.base_branch)")
     p.add_argument("--history", type=int, help="scan the last N commits instead of base..HEAD")
+    p.add_argument("--spec", help="spec the commits belong to; checks its conventions.commit_ref footer")
     p.set_defaults(func=cmd_git)
 
     p = scoped("naming", "naming convention check")

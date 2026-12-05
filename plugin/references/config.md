@@ -10,8 +10,11 @@ One file per project, in TOML. `templates/config.toml` is the starting point, an
 | `project.base_branch` | `"main"` | Verify diffs against the merge-base of HEAD and this branch. |
 | `project.docs` | `[]` | Files with project rules that every reviewer reads (CLAUDE.md, a conventions doc). Keep it short; each file costs tokens per reviewer. |
 | `project.ignore` | `[]` | Generated, vendored, or reference paths that every check and review skips. |
-| `conventions.commit_pattern` | none | Regex every non-merge commit subject must match. |
+| `conventions.commit_pattern` | none | Regex every non-merge commit subject must match. `git` also flags a subject not followed by a blank line. |
 | `conventions.commit_language` | `"en"` | Language for commit messages and PR text. Harness files stay in English. |
+| `conventions.commit_scopes` | none | Allowed scopes in `type(scope):`. A commit without a scope passes. In a workspace, set it per repo. |
+| `conventions.commit_footers` | none | Allowed footer tokens (`Refs`, `BREAKING CHANGE`). Any other footer, such as `Co-Authored-By`, is flagged. `[]` allows none. |
+| `conventions.commit_ref` | none | Footer every commit of a spec carries, `{tracker_ref}` replaced by the spec's card, e.g. `"Refs: {tracker_ref}"`. `spec-check` prints it; `git --spec` flags commits without it. |
 | `conventions.branch_pattern` | none | Regex for the current branch and for branches named in merge commits. |
 | `conventions.rules` | `""` | Free-text rules for builders and reviewers, one per line. |
 | `naming.files` | none | Default style for file stems (the part before the first `.`) and, with `check_dirs`, folders. |

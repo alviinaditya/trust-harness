@@ -24,7 +24,7 @@ Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPA
 
 ## 2. Deterministic gates
 
-Run `checks`, `git`, and `naming` in parallel (one message, three Bash calls). Without `--quick`, start the quality reviewer(s) and `agent` steps from step 3 in that same message: they don't need the gate results, so a slow test suite doesn't hold them up. Keep only their RESULT, FAIL/WARN headings, and failure tails. `checks` skips a step that already passed on exactly this code (`PASS ... (cached ...)`). Pass `--no-cache` only when the user asks for a fresh run or the environment changed (services, env vars).
+Run `checks`, `git --spec <spec>`, and `naming` in parallel (one message, three Bash calls). Without `--quick`, start the quality reviewer(s) and `agent` steps from step 3 in that same message: they don't need the gate results, so a slow test suite doesn't hold them up. Keep only their RESULT, FAIL/WARN headings, and failure tails. `checks` skips a step that already passed on exactly this code (`PASS ... (cached ...)`). Pass `--no-cache` only when the user asks for a fresh run or the environment changed (services, env vars).
 
 With `--quick`, stop here: print the RESULT lines and the verdict the gates alone allow.
 

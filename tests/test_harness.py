@@ -225,6 +225,31 @@ class HarnessTest(unittest.TestCase):
         code, out = self.run_cli("git", "--history", "5")
         self.assertIn("merged branch 'Worktree_Agent_1'", out)
 
+    def test_git_checks_commit_scopes_footers_and_the_spec_card(self):
+        conventions = ("[conventions]\ncommit_scopes = [\"fleet\", \"release\"]\n"
+                       "commit_footers = [\"Refs\", \"BREAKING CHANGE\"]\ncommit_ref = \"Refs: {tracker_ref}\"\n")
+        self.write(".harness/config.toml", CONFIG.replace("[conventions]\n", conventions))
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC.replace("base: main", "base: main\ntracker_ref: CLO-7"))
+        _, out = self.run_cli("spec-check", "thing")
+        self.assertIn("COMMIT FOOTER Refs: CLO-7", out)
+        for message in ("feat(fleet): good\n\n- detail\n\nRefs: CLO-7",
+                        "feat(fleet)!: drop it\n\nRefs: CLO-7\nBREAKING CHANGE: old agents stop",
+                        "feat(api): wrong scope\n\nRefs: CLO-7",
+                        "fix(fleet): extra footer\n\nRefs: CLO-7\nCo-Authored-By: Bot <b@example.invalid>",
+                        "fix(fleet): other card\n\nRefs: CLO-8",
+                        "fix(fleet): no blank line\nsecond line\n\nRefs: CLO-7"):
+            self.git("commit", "-q", "--allow-empty", "-m", message)
+        _, out = self.run_cli("git", "--spec", "CLO-7")
+        self.assertIn("WARN commit scopes not in conventions.commit_scopes: 1", out)
+        self.assertIn("(api) feat(api): wrong scope", out)
+        self.assertIn("WARN commit footers not in conventions.commit_footers: 1", out)
+        self.assertIn("Co-Authored-By: Bot", out)
+        self.assertIn("WARN commits without the footer 'Refs: CLO-7': 1", out)
+        self.assertIn("other card", out)
+        self.assertIn("WARN commit subjects not followed by a blank line: 1", out)
+        _, out = self.run_cli("git")
+        self.assertNotIn("without the footer", out)
+
     def test_naming_uses_rules_dirs_and_conventional_names(self):
         self.write("src/MyModule.py", "")
         self.write("src/user-card.tsx", "")
@@ -509,6 +534,18 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("  | 20", out)
         self.assertIn("  | 14", out)  # repo's tail_lines = 7 overrides the workspace's 3
         self.assertNotIn("  | 13", out)
+
+    def test_a_repo_lists_its_own_commit_scopes(self):
+        self.write(self.ws, ".harness/workspace.toml", WORKSPACE.replace(
+            "[conventions]\n", "[conventions]\ncommit_scopes = [\"shared\"]\n"))
+        self.write(self.ws, ".harness/repos/api/config.toml", "[conventions]\ncommit_scopes = [\"fleet\"]\n" + REPO_CONFIG)
+        repo = self.ws / "projects/api"
+        subprocess.run(["git", "checkout", "-qb", "feat/x"], cwd=repo, check=True)
+        for message in ("feat(fleet): ok", "feat(shared): only the workspace's"):
+            subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", message], cwd=repo, check=True)
+        _, out = self.run_cli("--repo", "api", "git")
+        self.assertIn("commit scopes not in conventions.commit_scopes: 1", out)
+        self.assertIn("(shared)", out)
 
     def test_worktree_outside_the_workspace_still_finds_it(self):
         repo = self.ws / "projects/api"
