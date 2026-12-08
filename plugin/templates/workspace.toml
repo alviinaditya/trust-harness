@@ -40,6 +40,12 @@ default_acs = [
   "Docs that describe the changed behavior are fixed in place, and no markdown file is added that the spec does not ask for.",
 ]
 
+# Invariants every repo inherits. A `check` must be a step id in every repo's config, so shared
+# invariants usually leave it out; a repo that enforces its own lists them all in its config (lists replace).
+# [[invariant]]
+# id = "INV-1"
+# statement = "Services talk to each other only through the contracts repo's schemas."
+
 # Proof from the running app (AC method "proof"). Off by default; see references/config.md.
 # [proof]
 # enabled = true

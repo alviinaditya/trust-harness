@@ -44,6 +44,7 @@ One file per project, in TOML. `templates/config.toml` is the starting point, an
 | `proof.publish` | `[]` | Where proof goes after verify, besides the local folder: `"tracker"` (tracker event `proof`) and/or `"command"` (`publish_command`, e.g. a script that uploads to the PR or MR). |
 | `proof.publish_command` | — | Shell command; `{dir}` is the spec's proof folder, `{spec}` the spec path. |
 | `proof.keep` | `"failed"` | Local files after verify: `all` keeps them, `failed` deletes them after a PASS, `none` always deletes them. Nothing is deleted when publishing failed. The report keeps a manifest (names, sizes, sha256) either way. Files live in `.harness/proof/<spec>/<scenario>/`, which git must ignore. |
+| (ledger) | — | `.harness/findings.json` remembers confirmed findings across runs; see report-format.md, "Findings ledger". Commit it where `.harness/` is committed: accepted risks are team decisions. |
 | `tracker.kind` | `"local"` | `local`: specs only. `mcp`: also mirror to a task tracker (below). |
 | `tracker.instructions` | `""` | How to talk to the tracker, in plain English. |
 
@@ -67,6 +68,27 @@ Each `[[step]]` is one verification. Adding a tool to the pipeline means adding 
 | `prompt` | agent | Task for that agent. The harness appends the scope (files, base ref) and asks for the finding format. |
 
 Prefer `command` whenever a tool exists. It is the cheapest and most reliable kind. Use `review` for judgment a tool can't make, and `agent` for a specialist with its own instructions.
+
+## Invariants
+
+Each `[[invariant]]` is a property that must hold everywhere, usually a security or data rule: "every tenant query runs inside `TenantTx`". A scan that hunts for bugs samples the code and finds different ones each run; an invariant with a check is decided on every line, every run.
+
+| Key | Meaning |
+|---|---|
+| `id` | Unique, e.g. `INV-1`. Findings that break it use `invariant/<id>` as their rule. |
+| `statement` | One sentence a reviewer can judge code against. |
+| `check` | Id of the command step that decides it (a lint rule with an allowed-in path, an architecture test). Leave it out only when no tool can: reviewers then judge it on every change, and `scope` warns. |
+| `paths` | Globs of the code it concerns. Default every file. `scope` lists only the invariants the changed files touch. |
+
+`checks` names the invariant when its step fails. In a workspace, a repo's `[[invariant]]` list replaces the workspace's, like any list, and an inherited invariant's `check` must be a step id in every repo.
+
+```toml
+[[invariant]]
+id = "INV-1"
+statement = "Tenant data is read and written only inside TenantTx; raw pool queries live in internal/platform/db."
+check = "lint-go"            # golangci forbidigo bans pool.Query outside internal/platform/db/**
+paths = ["internal/**"]
+```
 
 ## Examples
 

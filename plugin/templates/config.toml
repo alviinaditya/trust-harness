@@ -64,6 +64,13 @@ default_acs = [
   "Docs that describe the changed behavior are fixed in place, and no markdown file is added that the spec does not ask for.",
 ]
 
+# Invariants: properties that must hold everywhere (security, data). Prefer one with a command step that decides it.
+# [[invariant]]
+# id = "INV-1"
+# statement = "Every handler checks that the caller owns the record it reads or changes."
+# check = "lint"                          # id of a command step; leave out only when no tool can decide it
+# paths = ["src/api/**"]
+
 # Proof from the running app (AC method "proof"). Off by default; see references/config.md.
 # [proof]
 # enabled = true

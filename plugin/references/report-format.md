@@ -5,10 +5,10 @@ Short, fixed formats. Agents produce them, and both people and later agents read
 ## Finding line (reviewers)
 
 ```
-- [<severity>] <category>/<rule> <path>:<line> — <problem>. Fix: <smallest fix>.[ Lint: <tool> <rule> — <what it matches>[; allowed in <path>].]
+- [<severity>] <category>/<rule> <path>:<line> — <problem>. Fix: <smallest fix>.[ Lint: <tool> <rule> — <what it matches>[; allowed in <path>].][ Invariant: <statement>.]
 ```
 
-The `Lint:` part is optional. A reviewer adds it when a linter rule could catch every future case of the problem (see "Rules to add" below).
+The `Lint:` and `Invariant:` parts are optional. A reviewer adds `Lint:` when a linter rule could catch every future case of the problem, and `Invariant:` when a `security` finding (or another blocker) belongs to a class that no configured invariant states (see "Rules to add" below). `<path>:<line>` must point at the offending line itself: the ledger recognizes a finding again by that line's text.
 
 Example:
 
@@ -60,7 +60,7 @@ Spec: `.harness/specs/<file>.md` (or "none")
 <review steps: applied, or NOT RUN (missing from a reviewer's APPLIED line)>
 
 ## Findings (confirmed)
-<finding lines, most severe first; "None." when empty>
+<finding lines, most severe first; "None." when empty. `findings record` appends `[F-<n> new|known|regressed]` to each and moves ledger-suppressed ones to a `Suppressed by the ledger:` line>
 
 Dropped as unconfirmed: <n>
 
@@ -75,7 +75,7 @@ Dropped as unconfirmed: <n>
 ```
 
 Verdict rules:
-- **FAIL** when a blocking command step failed, an AC is FAIL, or a confirmed finding is at or above config `verify.fail_on`.
+- **FAIL** when a blocking command step failed, an AC is FAIL, or a confirmed finding is at or above config `verify.fail_on`. Findings the ledger suppressed (accepted, false-positive) don't count.
 - **INCOMPLETE** when nothing fails but at least one AC is UNVERIFIED.
 - **PASS** otherwise.
 
@@ -110,7 +110,7 @@ Date: <yyyy-mm-dd> · Commit: `<short sha>` · Areas: <n> · Reviewers: <n> · M
 <from confirmed findings marked Lint:, see below; omit the section when there are none>
 
 ## Loop health
-<the `harness.py stats` lines: first-pass rate, fix rounds, recurring findings and lint rules>
+<the `harness.py stats` lines: first-pass rate, fix rounds, recurring findings and lint rules; then the `findings show --scope <scope>` lines: open findings, rediscovery, estimate, CONVERGED or NOT CONVERGED>
 
 ## Acceptance criteria (if run)
 <per feature: AC table as in the verify report>
@@ -155,6 +155,14 @@ A finding fixed once comes back with the next change; a lint rule stops it for g
 - The message says the fix, not only the ban: the agent that trips the rule reads it and corrects the code.
 - "Allowed in" names the wrapper layer for an API that needs judgment: the raw call stays legal only there, and product code calls the wrapper.
 - "Elsewhere today" is a grep for the same pattern outside the findings, so the user knows what turning the rule on would break. Those copies teach the next agent the pattern, so adopting the rule includes removing them.
+- A finding marked `Invariant:` adds a line `- invariant: <statement>. Check: <the lint rule or test that would decide it, or "review only">. Catches: <finding paths, n>.` Adopting it adds an `[[invariant]]` to the config, with its check step proven like a lint rule.
+
+## Findings ledger
+
+`.harness/findings.json`, written only by `harness.py findings`. A scan reads a sample of the code, so a finding missing from one run is not fixed, and one found again is not new. The ledger remembers each confirmed finding by its rule, path, and the text of the cited line:
+- `findings record <report>` reads `Findings (confirmed)` or, in an audit, `Findings by area`. It marks each finding `new`, `known` (the cited line has the same text as an earlier finding's of the same rule and file), or `regressed` (fixed before, back now). It marks a finding `possibly …` when an earlier one of the same rule and file sits within 3 lines, or cited a line that no longer exists: a script can't tell a citation a line off from a second bug next door, so triage decides with `findings resolve <id> --same-as <old>` or `--distinct`, and nothing converges until it does. Accepted and false-positive findings are suppressed and stop counting. In a workspace, findings cite `<repo>:<path>:<line>`; a bare path that exists in two repos is warned about, not guessed.
+- `findings set <ids> --status fixed --ref <commit or test>`, `accepted --reason`, `false-positive --reason`. Only the user decides accepted; nothing becomes fixed because a run didn't find it.
+- `findings show` prints the open findings and, per scope (the report name without its date), new blocker+major per run, how many of the last run's findings were seen before, an estimate of the issues still unfound (from the overlap of the last two runs, only when both saw the same code), and CONVERGED once two runs in a row found no new blocker or major.
 
 Trend: the grade in the newest earlier audit report of the same scope, then this one (`B→C`, `=` when equal, `new` when there is none). It shows decay between audits without another file.
 

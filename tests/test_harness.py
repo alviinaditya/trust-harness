@@ -317,6 +317,140 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("bloat/B3: 2 specs", out)
         self.assertIn("ruff TID251: 2 specs", out)
 
+    def findings_report(self, name, *lines, dropped=0):
+        body = "\n".join(lines) or "None."
+        if "audit" in name:  # the audit format: findings grouped under area headings
+            text = f"# Audit: x\n\n## Top fixes\n1. x\n\n## Findings by area\n### src\n{body}\n\n## Rules to add\n"
+        else:
+            text = f"# Verify\n\n## Findings (confirmed)\n{body}\n\nDropped as unconfirmed: {dropped}\n\n## Next steps\n1. x\n"
+        self.write(f".harness/reports/{name}.md", text)
+        return str(self.root / f".harness/reports/{name}.md")
+
+    def test_findings_ledger_matches_moved_lines_and_flags_changed_ones(self):
+        self.write("src/a.py", "import os\nos.system(cmd)\n")
+        sqli = "- [blocker] practice/P7 src/a.py:{} — shell built from input. Fix: use a list."
+        first = self.findings_report("2026-01-01-kb-1-verify", sqli.format(2), dropped=1)
+        code, out = self.run_cli("findings", "record", first)
+        self.assertEqual(code, 0, out)
+        self.assertIn("NEW F-1 [blocker] practice/P7 src/a.py", out)
+        text = Path(first).read_text()
+        self.assertIn("Fix: use a list. [F-1 new]", text)
+        self.assertIn("Dropped as unconfirmed: 1", text)
+        self.assertIn("RECORDED already", self.run_cli("findings", "record", first)[1])
+
+        self.write("src/a.py", "# header\nimport os\n  os.system(cmd)\n")
+        second = self.findings_report("2026-01-02-audit", sqli.format(3))
+        code, out = self.run_cli("findings", "record", second)
+        self.assertIn("KNOWN F-1", out)
+        text = Path(second).read_text()
+        self.assertIn("### src\n- [blocker] practice/P7 src/a.py:3 — shell built from input. Fix: use a list. [F-1 known]", text)
+
+        third = self.findings_report("2026-01-03-audit", sqli.format(1))  # cited two lines off
+        code, out = self.run_cli("findings", "record", third)
+        self.assertIn("NEW F-2 [blocker] practice/P7 src/a.py (new, possibly known F-1)", out)
+        self.assertIn("NEXT resolve each 'possibly' finding", out)
+        code, out = self.run_cli("findings", "show")
+        self.assertIn("SCOPE audit: 2 run(s); new blocker+major per run, oldest first: 0 0", out)
+        self.assertIn("NOT CONVERGED: resolve the findings that are possibly seen before first (F-2)", out)
+        self.assertIn("MERGED F-2 into F-1", self.run_cli("findings", "resolve", "F-2", "--same-as", "F-1")[1])
+        code, out = self.run_cli("findings", "show")
+        self.assertIn("LEDGER 1 finding(s)", out)
+        self.assertIn("CONVERGED: the last 2 runs found no new blocker or major", out)
+        again = self.findings_report("2026-01-05-audit", sqli.format(1))  # the merged citation now matches
+        self.assertIn("KNOWN F-1", self.run_cli("findings", "record", again)[1])
+
+        self.write("src/a.py", "# header\nimport os\nos.system(other)\n")  # the line itself is edited
+        fourth = self.findings_report("2026-01-04-audit", sqli.format(3))
+        code, out = self.run_cli("findings", "record", fourth)
+        self.assertIn("NEW F-3 [blocker] practice/P7 src/a.py (new, possibly known F-1)", out)
+        self.run_cli("findings", "resolve", "F-3", "--distinct")
+        code, out = self.run_cli("findings", "show")
+        self.assertIn("oldest first: 0 0 0 1", out)
+        self.assertIn("ESTIMATE none: the code changed between the last two runs", out)
+
+    def test_findings_nearby_distinct_bug_is_not_merged(self):
+        self.write("src/a.py", "def load(id):\n    return db.get(id)\n\ndef save(id, v):\n    db.put(id, v)\n")
+        bug = "- [major] security/V2 src/a.py:{} — skips owner check. Fix: check owner."
+        self.run_cli("findings", "record", self.findings_report("2026-01-01-audit", bug.format(2)))
+        code, out = self.run_cli("findings", "record", self.findings_report("2026-01-02-audit", bug.format(5)))
+        self.assertIn("NEW F-2 [major] security/V2 src/a.py (new, possibly known F-1)", out)
+        self.assertNotIn("KNOWN", out)
+
+    def test_findings_decided_ones_are_suppressed_and_fixed_ones_come_back_as_regressed(self):
+        self.write("src/a.py", "x = eval(data)\ny = 1\n")
+        bug = "- [major] practice/P7 src/a.py:1 — eval on input. Fix: parse."
+        other = "- [minor] tidy/T4 src/a.py:2 — unused. Fix: delete."
+        self.run_cli("findings", "record", self.findings_report("2026-01-01-kb-1-verify", bug, other))
+        code, out = self.run_cli("findings", "set", "F-1", "--status", "accepted")
+        self.assertNotEqual(code, 0)
+        self.assertIn("needs --reason", out)
+        self.run_cli("findings", "set", "F-1", "--status", "accepted", "--reason", "input is a signed config")
+        report = self.findings_report("2026-01-02-kb-1-verify", bug)
+        code, out = self.run_cli("findings", "record", report)
+        self.assertIn("SUPPRESSED F-1 accepted", out)
+        text = Path(report).read_text()
+        self.assertIn("None.", text)
+        self.assertIn("Suppressed by the ledger: F-1 accepted (input is a signed config)", text)
+        self.assertNotIn("- [major]", text)
+
+        self.assertNotEqual(self.run_cli("findings", "set", "F-2", "--status", "fixed")[0], 0)
+        self.run_cli("findings", "set", "F-2", "--status", "fixed", "--ref", "abc123")
+        code, out = self.run_cli("findings", "record", self.findings_report("2026-01-03-kb-1-verify", other))
+        self.assertIn("REGRESSED F-2", out)
+        code, out = self.run_cli("findings", "show")
+        self.assertIn("LEDGER 2 finding(s): 1 accepted, 0 false-positive, 0 fixed, 1 open", out)
+
+    def test_findings_show_tells_whether_runs_converge(self):
+        self.write("src/a.py", "\n".join(f"v{n} = {n}" for n in range(1, 20)) + "\n")
+        line = "- [major] bloat/B3 src/a.py:{} — copy {}. Fix: reuse."
+        self.run_cli("findings", "record", self.findings_report("2026-01-01-audit", line.format(1, 1), line.format(9, 9)))
+        self.run_cli("findings", "record", self.findings_report("2026-01-02-audit", line.format(9, 9), line.format(17, 17)))
+        code, out = self.run_cli("findings", "show")
+        self.assertIn("SCOPE audit: 2 run(s); new blocker+major per run, oldest first: 2 1", out)
+        self.assertIn("REDISCOVERY 1/2", out)
+        self.assertIn("ESTIMATE ~4 issue(s)", out)
+        self.assertIn("NOT CONVERGED", out)
+        self.assertIn("F-3 [major] bloat/B3 src/a.py", out)
+        self.run_cli("findings", "record", self.findings_report("2026-01-03-audit", line.format(1, 1)))
+        self.run_cli("findings", "record", self.findings_report("2026-01-04-audit", line.format(17, 17)))
+        code, out = self.run_cli("findings", "show", "--scope", "audit")
+        self.assertIn("CONVERGED: the last 2 runs found no new blocker or major", out)
+
+    def test_invariants_are_listed_by_scope_and_named_when_their_step_fails(self):
+        config = self.root / ".harness/config.toml"
+        base = config.read_text()
+        config.write_text(base + '\n[[invariant]]\nid = "INV-1"\nstatement = "x"\ncheck = "nope"\n')
+        code, out = self.run_cli("scope")
+        self.assertNotEqual(code, 0)
+        self.assertIn("check 'nope' is not the id of a command step", out)
+        config.write_text(base + textwrap.dedent("""
+            [[invariant]]
+            id = "INV-1"
+            statement = "Source code never shells out."
+            check = "broken"
+            paths = ["src/**"]
+
+            [[invariant]]
+            id = "INV-2"
+            statement = "Every handler checks the tenant."
+            paths = ["src/**"]
+
+            [[invariant]]
+            id = "INV-3"
+            statement = "Docs build."
+            paths = ["docs/**"]
+        """))
+        self.write("src/app.py", "x = 1\n")
+        code, out = self.run_cli("scope")
+        self.assertEqual(code, 0, out)
+        self.assertIn("INVARIANTS 2 (1 enforced by a step, 1 review-only)", out)
+        self.assertIn("INV-1 step broken: Source code never shells out.", out)
+        self.assertIn("INV-2 review-only: Every handler checks the tenant.", out)
+        self.assertNotIn("INV-3", out)
+        self.assertIn("WARN 1 invariant(s) without a deterministic check", out)
+        code, out = self.run_cli("checks", "--only", "broken")
+        self.assertIn("invariant INV-1 broken;", out)
+
     def test_naming_uses_rules_dirs_and_conventional_names(self):
         self.write("src/MyModule.py", "")
         self.write("src/user-card.tsx", "")
@@ -627,6 +761,18 @@ class WorkspaceTest(unittest.TestCase):
         self.write(self.ws, ".gitignore", "projects/\n.harness/**/proof/\n")
         _, out = self.run_cli("proof", "run", "x", "--scenario", "install")
         self.assertNotIn("not ignored", out)
+
+    def test_workspace_findings_need_the_repo_when_a_path_is_in_two_repos(self):
+        finding = "- [blocker] security/V1 {} — raw query. Fix: bind it."
+        self.write(self.ws, ".harness/reports/2026-01-01-audit.md",
+                   "# Audit\n\n## Findings by area\n### api\n" + "\n".join([
+                       finding.format("contract.txt:1"), finding.format("api:contract.txt:1")]) + "\n")
+        code, out = self.run_cli("findings", "record", str(self.ws / ".harness/reports/2026-01-01-audit.md"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARN contract.txt exists in api, web: cite it as <repo>:contract.txt", out)
+        self.assertIn("NEW F-2 [blocker] security/V1 api:contract.txt", out)
+        ledger = (self.ws / ".harness/findings.json").read_text()
+        self.assertRegex(ledger, r'"line_hash": "[0-9a-f]{12}"')
 
     def test_worktree_outside_the_workspace_still_finds_it(self):
         repo = self.ws / "projects/api"

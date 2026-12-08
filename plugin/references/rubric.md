@@ -41,8 +41,20 @@ Each finding names one category. The rule ids (`T1`, `B2`, ...) go in the findin
 - **P4** Resources are released (connections, files, timers, subscriptions); retries and jobs are idempotent.
 - **P5** Types and schemas make invalid states hard to represent. No `any`/untyped escape hatches without a reason.
 - **P6** Follow the patterns the project already uses for the same problem. A second way of doing the same thing is a finding, even when it is "better".
-- **P7** Security basics: no secrets in code, no injection-prone string building (SQL, shell, HTML), authz checked where data is fetched.
+- **P7** Security: report under category `security` below.
 - **P8** Performance traps that are obvious from the code: N+1 queries, unbounded loops or lists, work repeated inside loops or renders.
+
+### `security`: one id per class of hole
+Name the class, not only the instance: a fix covers every place the class occurs, and a class that keeps coming back becomes an invariant.
+- **V1** Injection: untrusted data reaches SQL, a shell, a template, a path, or a regex without the safe API (parameters, argument lists, escaping, a fixed root).
+- **V2** Authorization: data is fetched or changed without checking that the caller may (ownership, tenant, role), or the check is in the UI only.
+- **V3** Authentication and sessions: missing or bypassable login, CSRF, session fixation, tokens that never expire or leak to logs or URLs.
+- **V4** Secrets and crypto: secrets in code or logs, weak or home-made crypto, non-constant-time comparison of secrets, predictable randomness for tokens.
+- **V5** Untrusted input to the outside: server-side requests to user-given hosts (SSRF), unsafe deserialization, file uploads without type and size limits.
+- **V6** Limits and races: unbounded input, missing rate limits on costly or guessable endpoints, check-then-act races on money, quotas, or state.
+
+### `invariant`: only with configured invariants
+A finding that breaks one of the config's `[[invariant]]` statements uses its id as the rule: `invariant/INV-2`. Its severity is `blocker` unless the brief says otherwise.
 
 ### `naming`
 - **N1** Names follow the project convention for files, folders, types, functions, variables, and constants (config `[naming]` plus the language's idiom).

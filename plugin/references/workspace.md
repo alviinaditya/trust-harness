@@ -21,7 +21,7 @@ For a system split across several git repos (services, frontends, a contracts re
 
 - A repo's config inherits every table of `workspace.toml` except `[workspace]` and its `[[step]]`s; a key set in the repo's config wins. Put shared conventions, models, `plan.default_acs`, and `[tracker]` in `workspace.toml`. Lists are replaced, not merged: a repo's `conventions.commit_scopes` is that repo's whole list.
 - The workspace's own `[[step]]`s check what no single repo can: contract compatibility, cross-service integration tests. They run from the workspace root with `checks --workspace`.
-- Commit `workspace.toml`, `repos/*/config.toml`, and `specs/` in the environment repo, so a clone carries the whole setup. Ignore `.harness/**/logs/` and `.harness/**/proof/`.
+- Commit `workspace.toml`, `repos/*/config.toml`, `specs/`, and `findings.json` (the findings ledger, one for the workspace; its paths carry the repo, `gateway:internal/x.go`) in the environment repo, so a clone carries the whole setup. Ignore `.harness/**/logs/` and `.harness/**/proof/`.
 - Proof that spans repos (an end-to-end stack under `dev/`) goes in `workspace.toml`: `run = "{workspace}/dev/proof.sh {scenario} {out}"`. Files land in `<workspace>/.harness/proof/<spec>/`.
 
 ## Running the CLI
@@ -32,7 +32,7 @@ For a system split across several git repos (services, frontends, a contracts re
 
 ## Subagent briefs
 
-Every builder, reviewer, and verifier brief names the repo's absolute path as `Repo: <path>` (several for the ac-verifier: `Repos: <name>=<path>, ...`). File paths in the brief are relative to that repo. The agents run git and project commands there.
+Every builder, reviewer, and verifier brief names the repo's absolute path as `Repo: <path>` (several for the ac-verifier: `Repos: <name>=<path>, ...`). File paths in the brief are relative to that repo. In a report, a finding cites `<repo>:<path>:<line>` so the findings ledger knows which repo it is in; triage adds the repo to findings a reviewer cited without it. The agents run git and project commands there.
 
 ## Specs
 
