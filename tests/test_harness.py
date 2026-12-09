@@ -603,7 +603,15 @@ class HarnessTest(unittest.TestCase):
         gates = "api checks: RESULT FAIL (t 1s)\nweb checks: RESULT PASS (t 1s)"
         code, out = self.run_cli("verdict", self.verdict_report(gates=gates))
         self.assertEqual(code, 1)
-        self.assertIn("REASON checks: RESULT FAIL", out)
+        self.assertIn("REASON api checks: RESULT FAIL", out)
+
+    def test_verdict_keeps_each_repos_gate_result_until_that_repo_reruns(self):
+        gates = "api checks: RESULT FAIL (t 1s)\nweb checks: RESULT PASS (t 1s)"
+        code, out = self.run_cli("verdict", self.verdict_report(gates=gates, tail="\n## Fix round 1\nweb checks: RESULT PASS (t 1s)\n"))
+        self.assertEqual(code, 1)
+        self.assertIn("REASON api checks: RESULT FAIL", out)
+        code, out = self.run_cli("verdict", self.verdict_report(gates=gates, tail="\n## Fix round 1\napi checks: RESULT PASS (t 1s)\n"))
+        self.assertEqual((code, out), (0, "VERDICT PASS\n"))
 
     def test_verdict_fails_closed_on_a_gate_line_not_on_its_own_line(self):
         inline = "## Fix round 1\nRerun done, so checks: RESULT PASS (t 1s) now.\n"

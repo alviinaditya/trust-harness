@@ -1071,7 +1071,7 @@ def cmd_report_path(args: argparse.Namespace) -> int:
     return 0
 
 
-CHECKS_RESULT = re.compile(r"^(?:[\w.-]+ )?checks: RESULT (PASS|FAIL)", re.M)
+CHECKS_RESULT = re.compile(r"^(?:([\w.-]+) )?checks: RESULT (PASS|FAIL)", re.M)
 CHECKS_INLINE = re.compile(r"checks: RESULT (?:PASS|FAIL)")
 ONLY_BLOCKING = re.compile(r"(\S+) \(--only, blocking\)")
 RESOLVED_STATUSES = {"fixed", "accepted", "false-positive"}
@@ -1092,22 +1092,24 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     ledger = load_ledger(root)["findings"]
     failing, incomplete = [], []
     sections = report_sections(text)
-    # The newest fix round with gate lines decides; without one, the Gates section does. A gate line must
-    # stand on its own line: one written mid-sentence fails closed instead of being skipped.
+    # Gate results are per key (the repo prefix, "" without one): Gates sets them, then each fix round, oldest
+    # to newest, overrides only the keys it has lines for. A gate line must stand on its own line: one
+    # written mid-sentence fails closed instead of being skipped.
     gates = sections.get("gates", "")
     if not CHECKS_RESULT.search(gates):
         incomplete.append("## Gates has no 'checks: RESULT <PASS|FAIL>' line on its own line")
     fix_rounds = [body for title, body in sections.items() if title.startswith("fix round")]
-    checks = []
-    for body in [*reversed(fix_rounds), gates]:
-        checks = CHECKS_RESULT.findall(body)
-        if len(CHECKS_INLINE.findall(body)) > len(checks):
+    results = {}
+    for body in [gates, *fix_rounds]:
+        lines = CHECKS_RESULT.findall(body)
+        if len(CHECKS_INLINE.findall(body)) > len(lines):
             incomplete.append(f"{'## Gates' if body is gates else 'a fix round'} has 'checks: RESULT' inside a sentence: "
                               "the line must stand on its own")
-        if checks:
-            break
-    if "FAIL" in checks:
-        failing.append("checks: RESULT FAIL")
+        section = {}
+        for key, result in lines:
+            section[key] = "FAIL" if "FAIL" in (result, section.get(key)) else "PASS"
+        results.update(section)
+    failing += [f"{key} checks: RESULT FAIL".strip() for key, result in results.items() if result == "FAIL"]
     acs = AC_ROW.findall(text)
     failing += [f"{ac} is FAIL" for ac, verdict in acs if verdict == "FAIL"]
     for line in sections.get("findings (confirmed)", "").splitlines():
