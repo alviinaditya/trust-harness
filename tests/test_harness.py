@@ -459,6 +459,26 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("RECORDED already", self.run_cli("findings", "record", report)[1])
         self.assertEqual((Path(report).read_bytes(), self.ledger_bytes()), before)
 
+    def test_findings_record_tags_only_the_untagged_lines_a_fix_round_added(self):
+        self.write("src/a.py", "x = 1\ny = 2\n")
+        one = "- [major] practice/P7 src/a.py:1 \u2014 bad. Fix: x."
+        two = "- [major] practice/P8 src/a.py:2 \u2014 worse. Fix: y."
+        report = self.findings_report("2026-01-01-kb-1-verify", one)
+        self.run_cli("findings", "record", report)
+        tagged = Path(report).read_text()
+        self.assertIn("Fix: x. [F-1 new]", tagged)
+        Path(report).write_text(tagged.replace("[F-1 new]", "[F-1 new]\n" + two))
+        code, out = self.run_cli("findings", "record", report)
+        self.assertIn("NEW F-2", out)
+        text = Path(report).read_text()
+        self.assertIn("Fix: x. [F-1 new]", text)
+        self.assertIn("Fix: y. [F-2 new]", text)
+        runs = json.loads((self.root / ".harness/findings.json").read_text())["runs"]
+        self.assertEqual(runs[0]["found"], ["F-1", "F-2"])
+        before = (Path(report).read_bytes(), self.ledger_bytes())
+        self.assertIn("RECORDED already", self.run_cli("findings", "record", report)[1])
+        self.assertEqual((Path(report).read_bytes(), self.ledger_bytes()), before)
+
     def test_findings_ledger_matches_moved_lines_and_flags_changed_ones(self):
         self.write("src/a.py", "import os\nos.system(cmd)\n")
         sqli = "- [blocker] practice/P7 src/a.py:{} — shell built from input. Fix: use a list."
@@ -548,6 +568,140 @@ class HarnessTest(unittest.TestCase):
         self.run_cli("findings", "record", self.findings_report("2026-01-04-audit", line.format(17, 17)))
         code, out = self.run_cli("findings", "show", "--scope", "audit")
         self.assertIn("CONVERGED: the last 2 runs found no new blocker or major", out)
+
+    def verdict_report(self, acs=("PASS",), gates="checks: RESULT PASS (ok 0.1s)", findings="None.", header="PASS", tail=""):
+        rows = "\n".join(f"| AC-{i} | {v} | evidence |" for i, v in enumerate(acs, 1))
+        self.write(".harness/reports/v-verify.md",
+                   f"# Verify: x\n\nVerdict: **{header}** (after 2 fix rounds) \u00b7 Base: `main` \u00b7 Date: 2026-12-09\n\n"
+                   f"## Acceptance criteria\n| AC | Verdict | Evidence |\n|---|---|---|\n{rows}\n\n"
+                   f"## Gates\n{gates}\n\n## Findings (confirmed)\n{findings}\n\nDropped as unconfirmed: 0\n\n## Next steps\n1. x\n{tail}")
+        return str(self.root / ".harness/reports/v-verify.md")
+
+    def test_verdict_passes_a_clean_report_and_fails_on_a_failing_ac(self):
+        report = self.verdict_report(acs=("PASS", "PASS (fix round 1; was FAIL)"))
+        code, out = self.run_cli("verdict", report)
+        self.assertEqual((code, out), (0, "VERDICT PASS\n"))
+        code, out = self.run_cli("verdict", self.verdict_report(acs=("PASS", "FAIL")))
+        self.assertEqual(code, 1)
+        self.assertIn("VERDICT FAIL", out)
+        self.assertIn("REASON AC-2 is FAIL", out)
+
+    def test_verdict_takes_the_last_checks_result_line(self):
+        fail, ok = "checks: RESULT FAIL (test 1s)", "checks: RESULT PASS (test 1s)"
+        code, out = self.run_cli("verdict", self.verdict_report(gates=fail))
+        self.assertEqual(code, 1)
+        self.assertIn("REASON checks: RESULT FAIL", out)
+        code, out = self.run_cli("verdict", self.verdict_report(gates=fail, tail=f"\n## Fix round 1\n{ok}\n"))
+        self.assertEqual((code, out), (0, "VERDICT PASS\n"))
+        code, out = self.run_cli("verdict", self.verdict_report(gates=ok, tail=f"\n## Fix round 1\n{fail}\n"))
+        self.assertEqual(code, 1)
+
+    def test_verdict_reads_gate_lines_only_from_gates_and_fix_rounds(self):
+        quote = "- [minor] practice/P1 a.py:1 \u2014 prints checks: RESULT FAIL. Fix: x."
+        report = self.verdict_report(findings=quote, tail="\n1. rerun so checks: RESULT FAIL clears\ncore checks: RESULT FAIL\n")
+        self.assertEqual(self.run_cli("verdict", report), (0, "VERDICT PASS\n"))
+        gates = "api checks: RESULT FAIL (t 1s)\nweb checks: RESULT PASS (t 1s)"
+        code, out = self.run_cli("verdict", self.verdict_report(gates=gates))
+        self.assertEqual(code, 1)
+        self.assertIn("REASON checks: RESULT FAIL", out)
+
+    def test_verdict_fails_closed_on_a_gate_line_not_on_its_own_line(self):
+        inline = "## Fix round 1\nRerun done, so checks: RESULT PASS (t 1s) now.\n"
+        code, out = self.run_cli("verdict", self.verdict_report(tail="\n" + inline))
+        self.assertEqual(code, 1)
+        self.assertIn("VERDICT INCOMPLETE", out)
+        self.assertIn("must stand on its own", out)
+        code, out = self.run_cli("verdict", self.verdict_report(gates="Everything passed: checks: RESULT PASS (t 1s)"))
+        self.assertEqual(code, 1)
+        self.assertIn("VERDICT INCOMPLETE", out)
+        self.assertIn("REASON ## Gates has no", out)
+        code, out = self.run_cli("verdict", self.verdict_report(gates="none"))
+        self.assertIn("REASON ## Gates has no", out)
+        mixed = "checks: RESULT PASS (t 1s)\n- api checks: RESULT FAIL"
+        code, out = self.run_cli("verdict", self.verdict_report(gates=mixed))
+        self.assertEqual(code, 1)
+        self.assertIn("VERDICT INCOMPLETE", out)
+        self.assertIn("REASON ## Gates has 'checks: RESULT' inside a sentence", out)
+        code, out = self.run_cli("verdict", self.verdict_report(tail="\n## Fix round 1\nchecks: RESULT PASS (t 1s)\n- api checks: RESULT FAIL\n"))
+        self.assertEqual(code, 1)
+        self.assertIn("REASON a fix round has 'checks: RESULT' inside a sentence", out)
+
+    def test_verdict_is_incomplete_for_the_skipped_steps_template_form(self):
+        gates = "checks: RESULT PASS (ok 0s)\nskipped steps: e2e (--only, blocking)"
+        code, out = self.run_cli("verdict", self.verdict_report(gates=gates))
+        self.assertEqual(code, 1)
+        self.assertIn("REASON e2e was skipped by --only (blocking)", out)
+
+    def test_verdict_counts_a_finding_whose_ledger_entry_is_a_different_finding(self):
+        major = "- [major] practice/P7 src/a.py:1 \u2014 bad. Fix: x."
+        report = self.verdict_report(findings=major)
+        self.run_cli("findings", "record", report)
+        self.run_cli("findings", "set", "F-1", "--status", "fixed", "--ref", "abc123")
+        self.assertEqual(self.run_cli("verdict", report), (0, "VERDICT PASS\n"))
+        other = self.verdict_report(findings=major.replace("P7", "P9").replace("a.py", "c.py") + " [F-1 new]")
+        self.assertEqual(self.run_cli("verdict", other)[0], 1)
+
+    def test_verdict_parses_a_crlf_report(self):
+        report = self.verdict_report(acs=("PASS",), gates="checks: RESULT FAIL (t 1s)")
+        Path(report).write_bytes(Path(report).read_bytes().replace(b"\n", b"\r\n"))
+        code, out = self.run_cli("verdict", report)
+        self.assertEqual(code, 1)
+        self.assertIn("REASON checks: RESULT FAIL", out)
+
+    def test_verdict_counts_findings_at_or_above_fail_on_unless_the_ledger_resolved_them(self):
+        config = self.root / ".harness/config.toml"
+        config.write_text(config.read_text() + '\n[verify]\nfail_on = "major"\n')
+        major = "- [major] practice/P7 src/a.py:1 \u2014 bad. Fix: x."
+        minor = "- [minor] practice/P8 src/b.py:2 \u2014 meh. Fix: y."
+        report = self.verdict_report(findings=minor)
+        self.assertEqual(self.run_cli("verdict", report), (0, "VERDICT PASS\n"))
+        report = self.verdict_report(findings=f"{major}\n{minor}")
+        code, out = self.run_cli("verdict", report)
+        self.assertEqual(code, 1)
+        self.assertIn("REASON [major] practice/P7 src/a.py:1", out)
+        self.assertNotIn("P8", out)
+        config.write_text(config.read_text().replace('"major"', '"minor"'))
+        self.assertIn("REASON [minor] practice/P8 src/b.py:2", self.run_cli("verdict", self.verdict_report(findings=minor))[1])
+        report = self.verdict_report(findings=f"{major}\n{minor}")
+        self.run_cli("findings", "record", report)
+        self.assertEqual(self.run_cli("verdict", report)[0], 1)
+        self.run_cli("findings", "set", "F-1", "--status", "fixed", "--ref", "abc123")
+        code, out = self.run_cli("verdict", report)
+        self.assertIn("REASON [minor] practice/P8", out)
+        self.assertNotIn("P7", out)
+        config.write_text(config.read_text().replace('"minor"', '"major"'))
+        self.assertEqual(self.run_cli("verdict", report)[0], 0)
+
+    def test_verdict_is_incomplete_for_unverified_acs_and_blocking_only_skips_in_gates(self):
+        code, out = self.run_cli("verdict", self.verdict_report(acs=("PASS", "UNVERIFIED")))
+        self.assertEqual(code, 1)
+        self.assertIn("VERDICT INCOMPLETE", out)
+        self.assertIn("REASON AC-2 is UNVERIFIED", out)
+        gates = "checks: RESULT PASS (ok 0s)\nSKIPPED e2e (--only, blocking)"
+        code, out = self.run_cli("verdict", self.verdict_report(gates=gates))
+        self.assertIn("VERDICT INCOMPLETE", out)
+        self.assertIn("REASON e2e was skipped by --only (blocking)", out)
+        for kind in ("advisory", "optional"):
+            gates = f"checks: RESULT PASS (ok 0s)\nSKIPPED e2e (--only, {kind})"
+            self.assertEqual(self.run_cli("verdict", self.verdict_report(gates=gates))[0], 0)
+        outside = self.verdict_report(tail="\n## Fix rounds\nSKIPPED e2e (--only, blocking)\n")
+        self.assertEqual(self.run_cli("verdict", outside), (0, "VERDICT PASS\n"))
+
+    def test_verdict_rewrites_only_the_header_token_and_refuses_a_report_without_one(self):
+        report = self.verdict_report(acs=("FAIL",), header="PASS")
+        before = Path(report).read_bytes()
+        code, out = self.run_cli("verdict", report)
+        self.assertEqual(code, 1)
+        self.assertIn("CHANGED PASS -> FAIL", out)
+        after = Path(report).read_bytes()
+        self.assertEqual(after, before.replace(b"**PASS**", b"**FAIL**", 1))
+        self.assertNotIn("CHANGED", self.run_cli("verdict", report)[1])
+        self.assertEqual(Path(report).read_bytes(), after)
+        bare = self.root / ".harness/reports/bare.md"
+        bare.write_text("# Verify\n\n| AC-1 | PASS | x |\n")
+        code, out = self.run_cli("verdict", str(bare))
+        self.assertEqual(code, 2)
+        self.assertEqual(bare.read_text(), "# Verify\n\n| AC-1 | PASS | x |\n")
 
     def test_invariants_are_listed_by_scope_and_named_when_their_step_fails(self):
         config = self.root / ".harness/config.toml"

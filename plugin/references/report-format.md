@@ -56,9 +56,9 @@ Spec: `.harness/specs/<file>.md` (or "none")
 |---|---|---|
 
 ## Gates
-<harness checks / git / naming RESULT lines, one per gate, plus failing step names>
+<`checks: RESULT <PASS|FAIL> (<steps and times>)` on its own line (`<repo> checks: …` per repo in a workspace), then git / naming RESULT lines and failing step names>
 <review steps: applied, or NOT RUN (missing from a reviewer's APPLIED line)>
-<skipped steps: id (reason), or "none">
+<the scope `SKIPPED <id> (reason)` lines as printed, or `skipped steps: none`>
 
 ## Findings (confirmed)
 <finding lines, most severe first; "None." when empty. `findings record` appends `[F-<n> new|known|regressed]` to each and moves ledger-suppressed ones to a `Suppressed by the ledger:` line>
@@ -75,9 +75,10 @@ Dropped as unconfirmed: <n>
 <numbered, smallest first; what makes the verdict PASS>
 ```
 
-Verdict rules:
-- **FAIL** when a blocking command step failed, an AC is FAIL, or a confirmed finding is at or above config `verify.fail_on`. Findings the ledger suppressed (accepted, false-positive) don't count.
-- **INCOMPLETE** when nothing fails but at least one AC is UNVERIFIED, or a verify the user started with `--only` skipped a blocking step that is not optional (a `SKIPPED <id> (--only, blocking)` line; `(--only, advisory)` does not count). A fix round's own `checks --only <ids>` rerun does not trigger it. That cap holds even when everything that ran passed.
+`harness.py verdict <report>` applies these rules and sets the header's verdict; the rules describe what it computes. It reads the AC table (first word of each Verdict cell), the anchored `[<repo> ]checks: RESULT <PASS|FAIL>` lines of `## Gates` and `## Fix round <n>` sections only (the newest fix round with such lines decides, else Gates; any FAIL in the deciding section fails), `<id> (--only, blocking)` anywhere in `## Gates`, and the confirmed findings. A fix round appends a `## Fix round <n>` section ending in its own `checks: RESULT <PASS|FAIL>` line, which stands on its own line (a gate line inside a sentence, or a Gates section without one, makes the verdict INCOMPLETE), and updates each re-judged AC cell to `<VERDICT> (fix round n; was X)`.
+
+- **FAIL** when a deciding `checks: RESULT` line is FAIL, an AC is FAIL, or a confirmed finding is at or above config `verify.fail_on`. Findings the ledger marks fixed, accepted or false-positive (same rule and path) don't count.
+- **INCOMPLETE** when nothing fails but at least one AC is UNVERIFIED, or a verify the user started with `--only` skipped a blocking step that is not optional (an `<id> (--only, blocking)` skip line; `(--only, advisory)` does not count). A fix round's own `checks --only <ids>` rerun does not trigger it. That cap holds even when everything that ran passed.
 - **PASS** otherwise.
 
 ## Audit report: `.harness/reports/<yyyy-mm-dd>-audit.md`
@@ -161,7 +162,7 @@ A finding fixed once comes back with the next change; a lint rule stops it for g
 ## Findings ledger
 
 `.harness/findings.json`, written only by `harness.py findings`. A scan reads a sample of the code, so a finding missing from one run is not fixed, and one found again is not new. The ledger remembers each confirmed finding by its rule, path, and the text of the cited line:
-- `findings record <report>` reads `Findings (confirmed)` or, in an audit, `Findings by area`. It marks each finding `new`, `known` (the cited line has the same text as an earlier finding's of the same rule and file), or `regressed` (fixed before, back now). It marks a finding `possibly …` when an earlier one of the same rule and file sits within 3 lines, or cited a line that no longer exists: a script can't tell a citation a line off from a second bug next door, so triage decides with `findings resolve <id> --same-as <old>` or `--distinct`, and nothing converges until it does. Accepted and false-positive findings are suppressed and stop counting. In a workspace, findings cite `<repo>:<path>:<line>`; a bare path that exists in two repos is warned about, not guessed. A line with a severity tag that is not a finding line (`1. [major] …`, a `-` line without ` — `) is printed as `MALFORMED` and refused: nothing is written until the report is fixed. A report whose earlier run recorded 0 findings is recorded again; one with findings prints `RECORDED already`.
+- `findings record <report>` reads `Findings (confirmed)` or, in an audit, `Findings by area`. It marks each finding `new`, `known` (the cited line has the same text as an earlier finding's of the same rule and file), or `regressed` (fixed before, back now). It marks a finding `possibly …` when an earlier one of the same rule and file sits within 3 lines, or cited a line that no longer exists: a script can't tell a citation a line off from a second bug next door, so triage decides with `findings resolve <id> --same-as <old>` or `--distinct`, and nothing converges until it does. Accepted and false-positive findings are suppressed and stop counting. In a workspace, findings cite `<repo>:<path>:<line>`; a bare path that exists in two repos is warned about, not guessed. A line with a severity tag that is not a finding line (`1. [major] …`, a `-` line without ` — `) is printed as `MALFORMED` and refused: nothing is written until the report is fixed. A report whose earlier run recorded 0 findings is recorded again; one with findings records only its untagged finding lines (a fix round's new ones) and prints `RECORDED already` when every line is tagged.
 - `findings set <ids> --status fixed --ref <commit or test>`, `accepted --reason`, `false-positive --reason`. Only the user decides accepted; nothing becomes fixed because a run didn't find it.
 - `findings show` prints the open findings and, per scope (the report name without its date), new blocker+major per run, how many of the last run's findings were seen before, an estimate of the issues still unfound (from the overlap of the last two runs, only when both saw the same code), and CONVERGED once two runs in a row found no new blocker or major.
 

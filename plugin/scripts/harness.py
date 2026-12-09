@@ -15,6 +15,7 @@ Subcommands:
   workspace  the repos of a multi-repo workspace, with branch, changes, and config
   spec-check a spec's structure: frontmatter, sections, task and AC format
   report-path the next free report path, so a report never overwrites another
+  verdict    a verify report's PASS, FAIL or INCOMPLETE from its ACs, checks, skips, and findings
   context    agent-facing text (CLAUDE.md, rules, skills, docs) by when it loads, with token estimates
   proof      run the project's proof script for a scenario (run), then publish and clean up (finish)
   stats      loop health from verify reports: first-pass rate, fix rounds, recurring findings
@@ -1070,6 +1071,74 @@ def cmd_report_path(args: argparse.Namespace) -> int:
     return 0
 
 
+CHECKS_RESULT = re.compile(r"^(?:[\w.-]+ )?checks: RESULT (PASS|FAIL)", re.M)
+CHECKS_INLINE = re.compile(r"checks: RESULT (?:PASS|FAIL)")
+ONLY_BLOCKING = re.compile(r"(\S+) \(--only, blocking\)")
+RESOLVED_STATUSES = {"fixed", "accepted", "false-positive"}
+
+
+def cmd_verdict(args: argparse.Namespace) -> int:
+    root = repo_root()
+    report = Path(args.report).resolve()
+    if not report.is_file():
+        die(f"report not found: {args.report}")
+    text = report.read_bytes().decode("utf-8")
+    header = REPORT_VERDICT.search(text)
+    if not header:
+        die(f"{report.name}: no 'Verdict: **PASS|FAIL|INCOMPLETE**' line")
+    fail_on = load_config(root, args.config).get("verify", {}).get("fail_on", "major")
+    if fail_on not in SEVERITIES:
+        die(f"verify.fail_on must be one of {SEVERITIES}, got '{fail_on}'")
+    ledger = load_ledger(root)["findings"]
+    failing, incomplete = [], []
+    sections = report_sections(text)
+    # The newest fix round with gate lines decides; without one, the Gates section does. A gate line must
+    # stand on its own line: one written mid-sentence fails closed instead of being skipped.
+    gates = sections.get("gates", "")
+    if not CHECKS_RESULT.search(gates):
+        incomplete.append("## Gates has no 'checks: RESULT <PASS|FAIL>' line on its own line")
+    fix_rounds = [body for title, body in sections.items() if title.startswith("fix round")]
+    checks = []
+    for body in [*reversed(fix_rounds), gates]:
+        checks = CHECKS_RESULT.findall(body)
+        if len(CHECKS_INLINE.findall(body)) > len(checks):
+            incomplete.append(f"{'## Gates' if body is gates else 'a fix round'} has 'checks: RESULT' inside a sentence: "
+                              "the line must stand on its own")
+        if checks:
+            break
+    if "FAIL" in checks:
+        failing.append("checks: RESULT FAIL")
+    acs = AC_ROW.findall(text)
+    failing += [f"{ac} is FAIL" for ac, verdict in acs if verdict == "FAIL"]
+    for line in sections.get("findings (confirmed)", "").splitlines():
+        found = FINDING_LINE.match(line.strip())
+        if not found:
+            continue
+        severity = found.group(1)
+        if severity not in SEVERITIES:
+            die(f"{report.name}: unknown severity '{severity}' in: {line.strip()}")
+        ref = FINDING_TAG.search(line.strip())
+        entry = ledger.get(ref.group(1), {}) if ref else {}
+        if (entry.get("status") in RESOLVED_STATUSES and entry["rule"] == found.group(2)
+                and entry["path"] == cited_file(root, found.group(3))[0]):
+            continue
+        if SEVERITIES.index(severity) <= SEVERITIES.index(fail_on):
+            failing.append(f"[{severity}] {found.group(2)} {found.group(3)}:{found.group(4)} is at or above fail_on {fail_on}"
+                           + (f" ({ref.group(1)})" if ref else ""))
+    incomplete += [f"{ac} is UNVERIFIED" for ac, verdict in acs if verdict == "UNVERIFIED"]
+    incomplete += [f"{step} was skipped by --only (blocking)" for step in ONLY_BLOCKING.findall(gates)]
+    verdict = "FAIL" if failing else "INCOMPLETE" if incomplete else "PASS"
+    print(f"VERDICT {verdict}")
+    for reason in failing or incomplete:
+        print(f"REASON {reason}")
+    old = header.group(1)
+    if old != verdict:
+        start, end = header.span(1)
+        report.write_bytes((text[:start] + verdict + text[end:]).encode("utf-8"))
+        print(f"CHANGED {old} -> {verdict}")
+    return 0 if verdict == "PASS" else 1
+
+
 # ---------------------------------------------------------------- proof
 
 PROOF_KEEP = {"all", "failed", "none"}
@@ -1260,7 +1329,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
 # since the PASS), or not started, and an area is only as good as its worst action.
 FEATURE_LINE = re.compile(r"^- `?([a-z0-9][a-z0-9-]*)`?: (.+)$")
 REPORT_HEAD = re.compile(r"Head: `([0-9a-f]{4,40})`")
-AC_ROW = re.compile(r"^\| *AC-\d+ *\| *(PASS|FAIL|UNVERIFIED)", re.M)
+AC_ROW = re.compile(r"^\| *(AC-\d+) *\| *(PASS|FAIL|UNVERIFIED)", re.M)
 FEATURE_ORDER = ["FAIL", "STALE", "INCOMPLETE", "SPEC", "DERIVED", "NONE", "PASS"]
 
 
@@ -1304,7 +1373,7 @@ def feature_verdict(root: Path, spec: Path, globs: list[str]) -> tuple[str, str]
         return "SPEC", f"{spec.name}: not verified yet"
     text = reports[-1].read_text(encoding="utf-8")
     verdicts, heads = REPORT_VERDICT.findall(text), REPORT_HEAD.findall(text)
-    acs = Counter(AC_ROW.findall(text))
+    acs = Counter(verdict for _, verdict in AC_ROW.findall(text))
     detail = f"{reports[-1].name} (AC {acs['PASS']}/{acs['FAIL']}/{acs['UNVERIFIED']} pass/fail/unverified)"
     verdict = verdicts[-1] if verdicts else "INCOMPLETE"
     if verdict == "PASS" and heads and globs:
@@ -1405,7 +1474,7 @@ def cmd_features(args: argparse.Namespace) -> int:
 # finding across runs, so a run's findings split into new, known, and regressed, decided findings
 # (accepted, false-positive) stop coming back, and the runs of one scope show whether scanning converges.
 FINDING_LINE = re.compile(r"^- \[(\w+)\] ([\w-]+/[\w-]+) (\S+?):(\d+)(?:-\d+)? — (.*?)(?: \[F-\d+ [^\]]*\])?$")
-FINDING_TAG = re.compile(r" \[F-\d+ [^\]]*\]$")
+FINDING_TAG = re.compile(r" \[(F-\d+) [^\]]*\]$")
 FINDING_STATUSES = {"open", "fixed", "accepted", "false-positive"}
 SEVERITIES = ["blocker", "major", "minor", "nit"]
 SEVERITY_TAG = re.compile(r"\[(?:" + "|".join(SEVERITIES) + r")\]")
@@ -1497,9 +1566,7 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
         die(f"report not found: {args.report}")
     ledger = load_ledger(root)
     earlier = next((run for run in ledger["runs"] if run["report"] == report.name), None)
-    if earlier and earlier["found"]:
-        print(f"RECORDED already: {report.name}")
-        return 0
+    recorded = bool(earlier and earlier["found"])
     text = report.read_text(encoding="utf-8")
     match = re.search(r"^## Findings (?:\(confirmed\)|by area)\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     if not match:
@@ -1512,6 +1579,10 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
         print(f"MALFORMED {line.strip()}")
     if malformed:
         die(f"{report.name}: {len(malformed)} finding line(s) not in the format '- [severity] rule path:line — problem'")
+    if recorded and not any(FINDING_LINE.match(line.strip()) and not FINDING_TAG.search(line.strip())
+                            for line in match.group(1).splitlines()):
+        print(f"RECORDED already: {report.name}")
+        return 0
     findings = ledger["findings"]
     # Ids are never reused: reports cite them, and a merged finding's id stays retired.
     next_id = max(ledger.get("next_id", 1), max((int(k[2:]) for k in findings), default=0) + 1)
@@ -1519,6 +1590,11 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
     kept, suppressed, found, tally = [], [], [], Counter()
     for line in match.group(1).splitlines():
         parsed = FINDING_LINE.match(line.strip())
+        if recorded and (not parsed or FINDING_TAG.search(line.strip())):
+            # Recorded before: only lines a fix round added are new; the rest stay as they are.
+            if line.strip() != "None.":
+                kept.append(line)
+            continue
         if not parsed:
             if not line.startswith("Suppressed by the ledger:") and line.strip() != "None.":
                 kept.append(line)
@@ -1566,14 +1642,16 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
         found.append(key)
         kept.append(FINDING_TAG.sub("", line.rstrip()) + f" [{key} {label}]")
         print(f"{label.split(',')[0].upper()} {key} [{severity}] {rule} {path}" + (f" ({label})" if "," in label else ""))
-    if len(found) == len(suppressed):
+    if not any(FINDING_LINE.match(line.strip()) for line in kept):
         kept.insert(0, "None.")
     if suppressed:
         kept.append(f"\nSuppressed by the ledger: {', '.join(suppressed)}")
     body = re.sub(r"\n{3,}", "\n\n", "\n".join(kept).strip())
     report.write_text(text[:match.start(1)] + body + "\n\n" + text[match.end(1):].lstrip("\n"), encoding="utf-8")
     ledger["next_id"] = next_id
-    if earlier:  # recorded as empty, e.g. by a version that dropped lines it could not read: fill that run in
+    if recorded:
+        earlier["found"] += [key for key in dict.fromkeys(found) if key not in earlier["found"]]
+    elif earlier:  # recorded as empty, e.g. by a version that dropped lines it could not read: fill that run in
         earlier.update(found=found, model=args.model or "")
     else:
         ledger["runs"].append({"report": report.name, "scope": report_scope(report), "date": today,
@@ -1935,6 +2013,10 @@ def main() -> int:
     p.add_argument("--spec", help="verify: the spec the report is for")
     p.add_argument("--label", help="verify without a spec: a name (default: the branch); audit: the audited path")
     p.set_defaults(func=cmd_report_path)
+
+    p = sub.add_parser("verdict", help="compute a verify report's verdict and fix its header")
+    p.add_argument("report", help="the verify report")
+    p.set_defaults(func=cmd_verdict)
 
     args = parser.parse_args()
     global REPO_ARG

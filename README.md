@@ -279,7 +279,7 @@ plugin/
   agents/builder.md                  writes one unit of work within the files it owns
   agents/quality-reviewer.md         read-only reviewer, compact findings
   agents/ac-verifier.md              skeptical AC judge
-  scripts/harness.py                 scope, checks, git, naming, inventory, where, workspace, spec-check, report-path, context
+  scripts/harness.py                 scope, checks, git, naming, inventory, where, workspace, spec-check, report-path, verdict, context
   references/                        rubric, config, spec template, report formats
   templates/config.toml
 tests/test_harness.py                behavior tests for harness.py (throwaway git repos)
