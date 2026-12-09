@@ -60,7 +60,7 @@ def run() -> int:
     harness.save_pending(root, pending)
     harness.say_reserved(f"TRUST {root}: {len(commands)} command(s) in {harness.trust_file(root)}")
     for step_id, command in commands:
-        harness.say_reserved(f"TRUSTED {step_id}: {harness.one_line(command)}")
+        harness.say_result(f"TRUSTED {step_id}: {harness.one_line(command)}")
     return 0
 
 

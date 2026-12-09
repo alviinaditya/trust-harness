@@ -88,9 +88,11 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 # ---------------------------------------------------------------- helpers
 
-# Output lines that start like this are the trust protocol: only say_reserved may print one (the trust code and harness's own NEXT lines).
-# Any line that merely looks like one (indented, "NEXT:", "- NEXT", any case) or tells the reader to run something is neutralized too.
-LOOKALIKE = re.compile(r"^[\W\d_]*(untrusted|next|trusted|trust)\b|run yourself", re.I)
+# Output lines that start like this are the trust protocol or a gate result: only say_reserved (trust protocol, NEXT) and say_result (harness's own result lines) may print one.
+# Any line that merely looks like one (indented, "NEXT:", "- RESULT", any case) or tells the reader to run something is neutralized too.
+RUN_YOURSELF = re.compile(r"run yourself", re.I)
+LOOKALIKE = re.compile(r"^[\W\d_]*(untrusted|next|trusted|trust|result|pass|fail|verified|verdict|state|skipped|reason|evidence"
+                       r"|converged|not converged|spec|commit footer)\b|" + RUN_YOURSELF.pattern, re.I)
 INVISIBLE = ("Mn", "Me", "Cf")
 FINDING_ID = re.compile(r"F-\d+")
 
@@ -148,12 +150,20 @@ def guarded_output():
 
 
 def say_reserved(line: str) -> None:
-    """Print a reserved line (trust protocol, or a NEXT instruction of harness.py itself): the one way past the guard."""
+    """Print a reserved line (trust protocol or a NEXT instruction from the trust code or harness): the one way past the guard."""
     sys.stdout.say(line)
 
 
+def say_result(line: str) -> None:
+    """Print a result line of harness.py itself past the guard, unless it tells the reader to run something: it may carry repo text, so it stays guarded."""
+    if RUN_YOURSELF.search(line):
+        print(line)
+    else:
+        sys.stdout.say(line)
+
+
 def die(message: str) -> None:
-    print(f"ERROR: {message}", file=sys.stderr)
+    print(f"ERROR: {escape_controls(message)}", file=sys.stderr)
     sys.exit(2)
 
 
@@ -537,12 +547,12 @@ def cmd_scope(args: argparse.Namespace) -> int:
     print(f"SCOPE {one_line(label)}")
     chosen, only = chosen_steps(config, args, root), only_steps(config, args, root)
     state = verify_state(root, args.config, args.spec, label, chosen, only)
-    print(f"STATE {state}")
+    say_result(f"STATE {state}")
     if args.spec:
         slug = spec_slug(find_spec(root, args.spec))
         report = verified_report(root, find_spec(root, args.spec), state)
         if report:
-            print(f"VERIFIED {one_line(str(report))} (its last verdict is PASS at this same state; --force reruns)")
+            say_result(f"VERIFIED {one_line(str(report))} (its last verdict is PASS at this same state; --force reruns)")
         elif files:
             timing = load_timing(root)
             if slug not in timing:
@@ -571,7 +581,7 @@ def cmd_scope(args: argparse.Namespace) -> int:
         if scoped is not None and step["kind"] != "command":
             print_list(scoped, indent="      ")
     for step, reason in skipped:
-        print(f"  SKIPPED {step['id']} ({one_line(reason)})")
+        say_result(f"  SKIPPED {step['id']} ({one_line(reason)})")
     invariants = invariants_for(config, files)
     if invariants:
         steps = {step["id"]: step for step in config.get("step", [])}
@@ -789,7 +799,7 @@ def run_steps(args: argparse.Namespace, root: Path, config: dict, files: list[st
     blocking_failures = []
     for step, command, argv, pass_file, log_path, key, cached in plan:
         if cached:
-            print(f"PASS {step['id']} (cached: same code and command as the last pass; --no-cache reruns)")
+            say_result(f"PASS {step['id']} (cached: same code and command as the last pass; --no-cache reruns)")
             continue
         pass_file.unlink(missing_ok=True)
         started = time.monotonic()
@@ -809,20 +819,20 @@ def run_steps(args: argparse.Namespace, root: Path, config: dict, files: list[st
         if code == 0:
             if key:
                 pass_file.write_text(key)
-            print(f"PASS {step['id']} ({elapsed:.1f}s)")
+            say_result(f"PASS {step['id']} ({elapsed:.1f}s)")
             continue
         status = "FAIL" if blocking else "WARN"
         guarded = [i["id"] for i in config.get("invariant", []) if i.get("check") == step["id"]]
         broken = f" invariant {', '.join(guarded)} broken;" if guarded else ""
-        print(f"{status} {step['id']} ({elapsed:.1f}s, exit {code}){broken} log: {shown_log}")
+        say_result(f"{status} {step['id']} ({elapsed:.1f}s, exit {code}){broken} log: {shown_log}")
         print("  | " + tail(output, tail_lines).replace("\n", "\n  | "))
         if blocking:
             blocking_failures.append(step["id"])
 
     if blocking_failures:
-        print(f"RESULT FAIL: {', '.join(blocking_failures)}")
+        say_result(f"RESULT FAIL: {', '.join(blocking_failures)}")
         return 1
-    print("RESULT PASS")
+    say_result("RESULT PASS")
     return 0
 
 
@@ -932,7 +942,7 @@ def trust_command(root: Path, token: str = "", override: str | None = None) -> s
 
 def print_untrusted(untrusted: list[tuple[str, str]]) -> None:
     for step_id, command in untrusted:
-        say_reserved(f"UNTRUSTED {step_id}: {one_line(command)}")
+        say_result(f"UNTRUSTED {step_id}: {one_line(command)}")
 
 
 def record_trusted(root: Path, commands: list[tuple[str, str]]) -> None:
@@ -1086,7 +1096,7 @@ def cmd_git(args: argparse.Namespace) -> int:
                  if not matches(line[3:], [".harness/**"])]
         problems += report("uncommitted or untracked changes in the working tree", dirty)
 
-    print(f"RESULT {'WARN' if problems else 'PASS'}: {problems} hygiene issue(s)")
+    say_result(f"RESULT {'WARN' if problems else 'PASS'}: {problems} hygiene issue(s)")
     return 0
 
 
@@ -1138,7 +1148,7 @@ def cmd_naming(args: argparse.Namespace) -> int:
     print(f"NAMING {one_line(label)}: {len(candidates)} file(s) checked")
     problems = report("file names breaking the convention", bad_files)
     problems += report("folder names breaking the convention", sorted(bad_dirs))
-    print(f"RESULT {'WARN' if problems else 'PASS'}: {problems} naming issue(s)")
+    say_result(f"RESULT {'WARN' if problems else 'PASS'}: {problems} naming issue(s)")
     return 0
 
 
@@ -1305,19 +1315,19 @@ def cmd_spec_check(args: argparse.Namespace) -> int:
     path = find_spec(root, args.spec)
     membership = workspace_of(root)
     problems = spec_problems(path, membership[0] if membership else find_workspace(Path.cwd()))
-    print(f"SPEC {path}")
+    say_result(f"SPEC {one_line(str(path))}")
     config = soft_config(root)
     if "- method: proof" in path.read_text(encoding="utf-8") and not config.get("proof", {}).get("enabled"):
         problems.append("an AC uses method proof, but [proof] is off in the config")
     footer = commit_ref(config.get("conventions", {}), path)
     if footer:
-        print(f"COMMIT FOOTER {footer}")
+        say_result(f"COMMIT FOOTER {one_line(footer)}")
     optional = optional_step_ids(root, config)
     if optional is not None:
         problems += [f"steps: '{i}' is not the id of an optional step in the config"
                      for i in spec_list(path, "steps") or [] if i not in optional]
     report("problems", problems)
-    print(f"RESULT {'FAIL' if problems else 'PASS'}")
+    say_result(f"RESULT {'FAIL' if problems else 'PASS'}")
     return 1 if problems else 0
 
 
@@ -1429,9 +1439,9 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     spec = re.search(r"^Spec: `([^`]+)`", text, re.M)
     spec_path = lookup_spec(root, spec.group(1)) if spec else None
     timing = load_timing(root) if spec_path else {}
-    print(f"VERDICT {verdict}")
+    say_result(f"VERDICT {verdict}")
     for reason in failing or incomplete:
-        print(f"REASON {reason}")
+        say_result(f"REASON {reason}")
     old = header.group(1)
     start, end = header.span(1)
     new_text = text[:start] + verdict + text[end:]
@@ -1440,7 +1450,7 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     evidence = None
     if spec_path:
         evidence = evidence_line(acs, spec_path.read_text(encoding="utf-8"))
-        print(f"EVIDENCE {evidence}")
+        say_result(f"EVIDENCE {evidence}")
     elif spec:
         print(f"WARN spec not found: {spec.group(1)}; no Evidence line")
     # Wall time follows Evidence: minutes from the spec's open start to now. Without a start, a line a
@@ -1552,7 +1562,7 @@ def cmd_proof_run(args: argparse.Namespace) -> int:
     if inline:
         print("INLINE " + ", ".join(inline) + " (small text: quote it in the report)")
     if total_mb > limit:
-        print(f"FAIL proof is {total_mb:.1f} MB, over proof.max_mb = {limit}")
+        say_result(f"FAIL proof is {total_mb:.1f} MB, over proof.max_mb = {limit}")
     if code != 0:
         print("  | " + tail(output, 15).replace("\n", "\n  | "))
     ignored = subprocess.run(["git", "check-ignore", "-q", str(out / "run.log")], cwd=out, capture_output=True)
@@ -1577,7 +1587,7 @@ def cmd_proof_finish(args: argparse.Namespace) -> int:
     published = True
     if "tracker" in targets:
         if not args.tracker:
-            say_reserved("NEXT fire tracker event `proof` with the manifest above, then rerun with --tracker ok|failed")
+            say_result("NEXT fire tracker event `proof` with the manifest above, then rerun with --tracker ok|failed")
             return 2
         print(f"PUBLISH tracker {args.tracker.upper()}")
         published &= args.tracker == "ok"
@@ -1803,7 +1813,8 @@ def cmd_features(args: argparse.Namespace) -> int:
         if not args.slug or args.slug == slug:
             blocks.append((rank(status), [f"  {status:<10} {slug}: {title} — {detail}"]))
     for _, lines in sorted(blocks, key=lambda b: b[0]):
-        print("\n".join(lines))
+        for line in lines:
+            say_result(line)
     missing = [slug for slug, row in rows.items() if not next((e for e in entries if e["slug"] == slug), {}).get("paths")]
     if missing:
         print(f"WARN {len(missing)} feature(s) without paths in the map: {', '.join(missing[:10])}")
@@ -1977,7 +1988,7 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
             found.append(key)
             suppressed.append(f"{key} {entry['status']} ({entry['reason']})")
             tally["suppressed"] += 1
-            print(f"SUPPRESSED {key} {entry['status']}: {rule} {path} — {entry['reason']}")
+            print(f"SUPPRESSED {key} {entry['status']}: {one_line(rule)} {one_line(path)} — {one_line(entry['reason'])}")
             continue
         if exact:
             key, entry = exact
@@ -1997,7 +2008,7 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
         entry["last_seen"] = today
         found.append(key)
         kept.append(FINDING_TAG.sub("", line.rstrip()) + f" [{key} {label}]")
-        print(f"{label.split(',')[0].upper()} {key} [{severity}] {rule} {path}" + (f" ({label})" if "," in label else ""))
+        print(f"{label.split(',')[0].upper()} {key} [{severity}] {one_line(rule)} {one_line(path)}" + (f" ({label})" if "," in label else ""))
     if not any(FINDING_LINE.match(line.strip()) for line in kept):
         kept.insert(0, "None.")
     if suppressed:
@@ -2016,7 +2027,7 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
     print(f"RECORDED {len(found)} finding(s): {tally['new']} new, {tally['possibly']} possibly seen before, "
           f"{tally['known']} known, {tally['regressed']} regressed, {tally['suppressed']} suppressed (they don't count toward the verdict)")
     if tally["possibly"]:
-        say_reserved("NEXT resolve each 'possibly' finding: findings resolve <new id> --same-as <old id>, or --distinct")
+        say_result("NEXT resolve each 'possibly' finding: findings resolve <new id> --same-as <old id>, or --distinct")
     return 0
 
 
@@ -2046,7 +2057,7 @@ def cmd_findings_resolve(args: argparse.Namespace) -> int:
             run["found"] = list(dict.fromkeys(args.same_as if k == args.id else k for k in run["found"]))
         print(f"MERGED {args.id} into {args.same_as} ({target['status']})")
         if target["status"] in ("accepted", "false-positive"):
-            say_reserved(f"NEXT {args.same_as} is {target['status']}: a line merged into it no longer counts, the verdict follows the alias")
+            say_result(f"NEXT {args.same_as} is {target['status']}: a line merged into it no longer counts, the verdict follows the alias")
         elif target["status"] == "fixed":
             target["status"], target["fixed_ref"] = "open", ""
             print(f"REGRESSED {args.same_as}: it was fixed and is back")
@@ -2068,7 +2079,7 @@ def cmd_findings_set(args: argparse.Namespace) -> int:
         entry["status"] = args.status
         entry["reason"] = args.reason or entry["reason"]
         entry["fixed_ref"] = args.ref or ""
-        print(f"SET {key} {args.status}: {entry['rule']} {entry['path']}")
+        print(f"SET {key} {args.status}: {one_line(entry['rule'])} {one_line(entry['path'])}")
     save_ledger(root, ledger)
     return 0
 
@@ -2084,7 +2095,7 @@ def cmd_findings_show(args: argparse.Namespace) -> int:
     serious = [(k, e) for k, e in findings.items() if e["status"] == "open" and e["severity"] in ("blocker", "major")]
     for key, entry in sorted(serious, key=lambda kv: SEVERITIES.index(kv[1]["severity"]))[:MAX_LISTED]:
         maybe = f" (possibly {entry['maybe']})" if entry.get("maybe") else ""
-        print(f"  {key} [{entry['severity']}] {entry['rule']} {entry['path']}{maybe} — {entry['title']}")
+        print(f"  {key} [{entry['severity']}] {one_line(entry['rule'])} {one_line(entry['path'])}{maybe} — {one_line(entry['title'])}")
     scopes: dict[str, list[dict]] = {}
     for run in ledger["runs"]:
         scopes.setdefault(run["scope"], []).append(run)
@@ -2100,10 +2111,10 @@ def cmd_findings_show(args: argparse.Namespace) -> int:
                        for r in last]
         pending = sorted({k for r in runs[-2:] for k in r["found"]
                           if k in findings and findings[k].get("maybe") and findings[k]["report"] == r["report"]})
-        print(f"SCOPE {scope}: {len(runs)} run(s); new blocker+major per run, oldest first: "
+        print(f"SCOPE {one_line(scope)}: {len(runs)} run(s); new blocker+major per run, oldest first: "
               + " ".join(str(n) for n in serious_new))
         if len(runs) < 2:
-            print("  CONVERGED unknown: needs 2 runs")
+            say_result("  CONVERGED unknown: needs 2 runs")
             continue
         one, two = set(runs[-2]["found"]), set(runs[-1]["found"])
         both = len(one & two)
@@ -2118,11 +2129,11 @@ def cmd_findings_show(args: argparse.Namespace) -> int:
             elif one and two:
                 print("  ESTIMATE none: the last two runs share no finding, so most issues are still unfound")
         if pending:
-            print(f"  NOT CONVERGED: resolve the findings that are possibly seen before first ({', '.join(pending)})")
+            say_result(f"  NOT CONVERGED: resolve the findings that are possibly seen before first ({', '.join(pending)})")
         elif serious_new[-2:] == [0, 0]:
-            print("  CONVERGED: the last 2 runs found no new blocker or major")
+            say_result("  CONVERGED: the last 2 runs found no new blocker or major")
         else:
-            print("  NOT CONVERGED: fix the open findings by class (rule, test, every copy) before the next run")
+            say_result("  NOT CONVERGED: fix the open findings by class (rule, test, every copy) before the next run")
     return 0
 
 
