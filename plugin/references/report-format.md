@@ -47,6 +47,7 @@ Evidence is one of:
 
 Verdict: **PASS | FAIL | INCOMPLETE** · Base: `<ref, or feature>` · Head: `<short sha>` · State: `<STATE from scope>` · Date: <yyyy-mm-dd>
 Evidence: <a> executed (test/command/proof), <b> judged (review), <c> manual[, <d> unknown]
+Wall time: <n> min
 Spec: `.harness/specs/<file>.md` (or "none")
 
 ## Read this first
@@ -76,7 +77,7 @@ Dropped as unconfirmed: <n>
 <numbered, smallest first; what makes the verdict PASS>
 ```
 
-`harness.py verdict <report>` applies these rules and sets the header's verdict; the rules describe what it computes. It also writes the `Evidence:` line (PASS ACs counted by their spec's method; none when `Spec: none`). It reads the AC table (first word of each Verdict cell), the anchored `[<repo> ]checks: RESULT <PASS|FAIL>` lines of `## Gates` and `## Fix round <n>` sections only (each repo prefix, or none, has its own result: Gates sets it, each fix round in turn overrides only the prefixes it has lines for, and any FAIL among a prefix's lines in one section makes that prefix FAIL), `<id> (--only, blocking)` anywhere in `## Gates`, and the confirmed findings. A fix round appends a `## Fix round <n>` section ending in its own `checks: RESULT <PASS|FAIL>` line, which stands on its own line (a gate line inside a sentence, or a Gates section without one, makes the verdict INCOMPLETE), and updates each re-judged AC cell to `<VERDICT> (fix round n; was X)`.
+`harness.py verdict <report>` applies these rules and sets the header's verdict; the rules describe what it computes. It also writes the `Evidence:` line (PASS ACs counted by their spec's method; none when `Spec: none`) and, below it, `Wall time: <n> min`: the minutes since `scope --spec` first ran for that spec (`.harness/timing.json`; a fix-round rerun replaces the line, a PASS closes the start). Without a start there is a WARN and no new line; an existing line is kept only on a PASS report. It reads the AC table (first word of each Verdict cell), the anchored `[<repo> ]checks: RESULT <PASS|FAIL>` lines of `## Gates` and `## Fix round <n>` sections only (each repo prefix, or none, has its own result: Gates sets it, each fix round in turn overrides only the prefixes it has lines for, and any FAIL among a prefix's lines in one section makes that prefix FAIL), `<id> (--only, blocking)` anywhere in `## Gates`, and the confirmed findings. A fix round appends a `## Fix round <n>` section ending in its own `checks: RESULT <PASS|FAIL>` line, which stands on its own line (a gate line inside a sentence, or a Gates section without one, makes the verdict INCOMPLETE), and updates each re-judged AC cell to `<VERDICT> (fix round n; was X)`.
 
 - **FAIL** when a prefix's final `checks: RESULT` is FAIL, an AC is FAIL, or a confirmed finding is at or above config `verify.fail_on`. Findings the ledger marks fixed, accepted or false-positive (same rule and path) don't count.
 - **INCOMPLETE** when nothing fails but at least one AC is UNVERIFIED, or a verify the user started with `--only` skipped a blocking step that is not optional (an `<id> (--only, blocking)` skip line; `(--only, advisory)` does not count). A fix round's own `checks --only <ids>` rerun does not trigger it. That cap holds even when everything that ran passed.
@@ -113,7 +114,7 @@ Date: <yyyy-mm-dd> · Commit: `<short sha>` · Areas: <n> · Reviewers: <n> · M
 <from confirmed findings marked Lint:, see below; omit the section when there are none>
 
 ## Loop health
-<the `harness.py stats` lines: first-pass rate, fix rounds, recurring findings and lint rules; then the `findings show --scope <scope>` lines: open findings, rediscovery, estimate, CONVERGED or NOT CONVERGED>
+<the `harness.py stats` lines: first-pass rate, fix rounds, median wall time to verified, recurring findings and lint rules; then the `findings show --scope <scope>` lines: open findings, rediscovery, estimate, CONVERGED or NOT CONVERGED>
 
 ## Acceptance criteria (if run)
 <per feature: AC table as in the verify report>

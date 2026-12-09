@@ -13,7 +13,7 @@ It works with any tech stack. The stack-specific parts (linters, test runners, b
 | Does it follow best practice? | rubric `practice` plus any best-practice skills or guides you register |
 | Does it follow the naming conventions? | `harness.py naming` (files and folders) plus rubric `naming` (identifiers) |
 | Does each feature meet its acceptance criteria? | `ac-verifier` subagent: PASS, FAIL, or UNVERIFIED per criterion, with evidence; with `[proof]` on, it runs the real app through your proof script and looks at the screenshots or transcripts it saves |
-| Is the loop getting better? | `harness.py stats`: how many specs pass on the first verify, fix rounds, and findings that keep coming back (corrected twice: make it a lint rule) |
+| Is the loop getting better? | `harness.py stats`: how many specs pass on the first verify, fix rounds, the median wall time to a verified change, and findings that keep coming back (corrected twice: make it a lint rule) |
 | Do the docs still match the code, without piling up? | rubric `docs`: a doc the change made wrong, and markdown nobody asked for (summaries, notes, recaps), are findings; verify reports open with a 5-line "Read this first" path through the change, and audits show each grade's trend |
 | Is the git repository tidy? | `harness.py git`: commit format (subject, scope, footers, the spec's card reference), WIP commits, oversized commits, branch names, junk files, large files, secrets, dirty tree |
 | Do the automated checks pass? | `harness.py checks`: every command step you register, once you have trusted its command with `trust.py` (`checks` prints the line to run; it lists the commands and prints a second line with a one-time token, and only running that records). Anything that lets the model run `trust.py` itself, such as a permissive mode or allow rule, removes this guarantee |
@@ -65,6 +65,7 @@ Everything the harness writes lives in `<project>/.harness/`, which init adds to
   reports/         verify and audit reports
   logs/            full output of each command step
   findings.json    ledger of confirmed findings across runs (harness.py findings)
+  timing.json      local verify start stamps, for the report's Wall time
 ```
 
 To share the config with a team, commit `config.toml` yourself, and `findings.json` with it: accepted risks are team decisions. The rest stays local.

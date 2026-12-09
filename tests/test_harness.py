@@ -1179,6 +1179,7 @@ class HarnessTest(unittest.TestCase):
         methods = ["test", "command", "proof", "review", "manual", "test"]
         blocks = "".join(f"- [ ] AC-{i}: t\n  - method: {m}\n  - how: h\n" for i, m in enumerate(methods, 1))
         self.write(f".harness/specs/{spec}.md", f"# S\n\n## Acceptance criteria\n{blocks}")
+        self.write("src/x.py", "x = 1\n")  # a changed file, so scope opens the spec's start
         report = self.verdict_report(acs=acs)
         text = Path(report).read_text()
         Path(report).write_text(text.replace("\n\n## Acceptance", f"\nSpec: `.harness/specs/{spec}.md`\n\n## Acceptance", 1))
@@ -1196,6 +1197,114 @@ class HarnessTest(unittest.TestCase):
         at = next(i for i, l in enumerate(lines) if l.startswith("Verdict:"))
         self.assertEqual(lines[at + 1], f"Evidence: {want}")
         self.assertTrue(lines[at + 2].startswith("Spec: "))
+
+    def timing(self):
+        return json.loads((self.root / ".harness/timing.json").read_text())
+
+    def age_start(self, minutes, slug="x"):
+        timing = self.timing()
+        timing[slug]["started"] -= minutes * 60
+        (self.root / ".harness/timing.json").write_text(json.dumps(timing))
+
+    def test_scope_spec_records_a_start_once_and_keeps_it_across_reruns(self):
+        report = self.evidence_report(("PASS",) * 6)
+        self.assertEqual(self.run_cli("scope", "--spec", "x")[0], 0)
+        started = self.timing()["x"]["started"]
+        self.assertAlmostEqual(started, time.time(), delta=60)
+        self.age_start(30)
+        self.run_cli("scope", "--spec", "x")
+        self.assertEqual(self.timing()["x"]["started"], started - 1800)
+        self.run_cli("scope", "--all")
+        self.assertEqual(list(self.timing()), ["x"])
+
+    def test_scope_stamps_no_start_when_the_scope_has_no_changed_files(self):
+        self.write(".harness/specs/2026-12-09-y.md", self.SPEC)
+        code, out = self.run_cli("scope", "--spec", "y")
+        self.assertIn("CHANGED 0 files", out)
+        self.assertFalse((self.root / ".harness/timing.json").exists())
+
+    def test_verdict_writes_the_wall_time_below_evidence_and_a_rerun_replaces_it(self):
+        report = self.evidence_report(("FAIL",) + ("PASS",) * 5)
+        self.run_cli("scope", "--spec", "x")
+        self.age_start(30)
+        self.assertEqual(self.run_cli("verdict", report)[0], 1)
+        lines = Path(report).read_text().splitlines()
+        at = next(i for i, l in enumerate(lines) if l.startswith("Evidence: "))
+        self.assertEqual(lines[at + 1], "Wall time: 30 min")
+        self.assertTrue(lines[at + 2].startswith("Spec: "))
+        self.age_start(15)  # the fix round: the start is still open after a FAIL
+        Path(report).write_text(Path(report).read_text().replace("| AC-1 | FAIL", "| AC-1 | PASS", 1))
+        self.assertEqual(self.run_cli("verdict", report)[0], 0)
+        self.assertIn("\nWall time: 45 min\nSpec: ", Path(report).read_text())
+        self.assertEqual(Path(report).read_text().count("Wall time: "), 1)
+
+    def test_a_pass_verdict_closes_the_start_but_fail_and_incomplete_leave_it_open(self):
+        report = self.evidence_report(("FAIL",) + ("PASS",) * 5)
+        self.run_cli("scope", "--spec", "x")
+        self.run_cli("verdict", report)
+        self.assertIn("x", self.timing())
+        Path(report).write_text(Path(report).read_text().replace("| AC-1 | FAIL", "| AC-1 | UNVERIFIED", 1))
+        self.assertEqual(self.run_cli("verdict", report)[0], 1)
+        self.assertIn("x", self.timing())
+        Path(report).write_text(Path(report).read_text().replace("| AC-1 | UNVERIFIED", "| AC-1 | PASS", 1))
+        self.assertEqual(self.run_cli("verdict", report)[0], 0)
+        self.assertNotIn("x", self.timing())
+        self.run_cli("verdict", report)  # a forced rerun keeps the PASS report's line
+        self.assertEqual(Path(report).read_text().count("Wall time: 1 min"), 1)
+        self.run_cli("scope", "--spec", "x")
+        self.assertIn("x", self.timing())
+
+    def test_verdict_without_a_start_warns_and_writes_no_wall_time(self):
+        report = self.evidence_report(("PASS",) * 6)
+        code, out = self.run_cli("verdict", report)
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARN no start time for 2026-12-09-x.md\n", out)
+        self.assertIn("VERDICT PASS", out)
+        self.assertNotIn("Wall time:", Path(report).read_text())
+
+    def test_a_symlinked_timing_file_is_refused_and_nothing_outside_is_written(self):
+        report = self.evidence_report(("PASS",) * 6)
+        victim = Path(self.state_tmp.name) / "victim.json"
+        (self.root / ".harness/timing.json").symlink_to(victim)
+        before = Path(report).read_text()
+        for args in (("scope", "--spec", "x"), ("verdict", report)):
+            code, out = self.run_cli(*args)
+            self.assertEqual(code, 2, out)
+            self.assertIn("symlink", out)
+        self.assertFalse(victim.exists())
+        self.assertNotIn("VERDICT", out)
+        self.assertNotIn("Wall time:", Path(report).read_text())
+        self.assertEqual(Path(report).read_text(), before)
+
+    def test_a_malformed_timing_file_dies_before_any_verdict(self):
+        report = self.evidence_report(("PASS",) * 6)
+        before = Path(report).read_text()
+        for bad in ("[]", '{"x": {"started": "a"}}', '{"x": 5}', "{"):
+            (self.root / ".harness/timing.json").write_text(bad)
+            for args in (("scope", "--spec", "x"), ("verdict", report)):
+                code, out = self.run_cli(*args)
+                self.assertEqual(code, 2, out)
+                self.assertIn("is corrupt: fix or delete it", out)
+                self.assertNotIn("VERDICT", out)
+            self.assertEqual(Path(report).read_text(), before)
+
+    def test_an_incomplete_report_loses_a_wall_time_line_the_model_wrote(self):
+        report = self.evidence_report(("PASS",) * 5 + ("UNVERIFIED",))
+        Path(report).write_text(Path(report).read_text().replace("\nSpec: ", "\nWall time: 99 min\nSpec: ", 1)
+                                .replace("**PASS**", "**INCOMPLETE**", 1))
+        self.assertEqual(self.run_cli("verdict", report)[0], 1)
+        self.assertNotIn("Wall time:", Path(report).read_text())
+
+    def test_stats_shows_the_median_wall_time_of_the_pass_reports_that_have_one(self):
+        def report(name, spec, verdict, wall=""):
+            self.write(f".harness/reports/{name}.md", f"# V\n\nVerdict: **{verdict}** \u00b7 State: `s`\n{wall}Spec: `.harness/specs/{spec}.md`\n")
+        report("2026-01-01-a-verify", "2026-01-01-a", "PASS")
+        self.assertNotIn("WALL TIME", self.run_cli("stats")[1])
+        report("2026-01-02-b-verify", "2026-01-02-b", "PASS", "Wall time: 10 min\n")
+        report("2026-01-03-c-verify", "2026-01-03-c", "FAIL", "Wall time: 99 min\n")
+        report("2026-01-04-d-verify", "2026-01-04-d", "PASS", "Wall time: 40 min\n")
+        report("2026-01-05-e-verify", "2026-01-05-e", "PASS", "Wall time: 20 min\n")
+        self.assertIn("WALL TIME to verified: median 20 min over 3 spec(s)\n", self.run_cli("stats")[1])
 
     def test_verdict_replaces_a_stale_evidence_line_and_keeps_crlf(self):
         report = self.evidence_report(("PASS",) * 5)
@@ -1778,7 +1887,9 @@ class HarnessTest(unittest.TestCase):
         self.write(report, f"# Verify\n\nVerdict: **FAIL** · State: `{state}`\n")
         self.assertNotIn("VERIFIED", self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1])
         self.write(report, f"# Verify\n\nVerdict: **FAIL** · State: `old`\n\n## Fix round\nVerdict after fix: **PASS** · State: `{state}`\n")
+        (self.root / ".harness/timing.json").unlink()
         self.assertIn("VERIFIED", self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1])
+        self.assertFalse((self.root / ".harness/timing.json").exists())  # a verified spec opens no start
         self.write("src/app.py", "x = 2\n")
         self.assertNotIn("VERIFIED", self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1])
 

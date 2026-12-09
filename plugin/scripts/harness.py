@@ -41,6 +41,7 @@ import os
 import re
 import shlex
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -504,6 +505,31 @@ def new_markdown(root: Path, config: dict, args: argparse.Namespace, files: list
     return docs
 
 
+def timing_path(root: Path) -> Path:
+    home = harness_home(root)
+    return contained(home, home / "timing.json")
+
+
+def load_timing(root: Path) -> dict:
+    """Open verify start times, {spec slug: {"started": epoch seconds}}, in .harness/timing.json."""
+    path = timing_path(root)
+    if not path.exists():
+        return {}
+    try:
+        timing = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        timing = None
+    if not (isinstance(timing, dict) and all(isinstance(v, dict) and type(v.get("started")) is int for v in timing.values())):
+        die(f"{path} is corrupt: fix or delete it")
+    return timing
+
+
+def save_timing(root: Path, timing: dict) -> None:
+    path = timing_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(timing, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def cmd_scope(args: argparse.Namespace) -> int:
     root = repo_root()
     config = load_config(root, args.config)
@@ -513,9 +539,14 @@ def cmd_scope(args: argparse.Namespace) -> int:
     state = verify_state(root, args.config, args.spec, label, chosen, only)
     print(f"STATE {state}")
     if args.spec:
+        slug = spec_slug(find_spec(root, args.spec))
         report = verified_report(root, find_spec(root, args.spec), state)
         if report:
             print(f"VERIFIED {one_line(str(report))} (its last verdict is PASS at this same state; --force reruns)")
+        elif files:
+            timing = load_timing(root)
+            if slug not in timing:
+                save_timing(root, {**timing, slug: {"started": int(time.time())}})
     feature = feature_globs(root, args)
     if files is not None:
         print(f"{'FILES' if feature else 'CHANGED'} {len(files)} files")
@@ -621,6 +652,7 @@ def spec_slug(spec: Path) -> str:
 
 
 REPORT_VERDICT = re.compile(r"^Verdict[^*\n]*\*\*(PASS|FAIL|INCOMPLETE)\*\*", re.M)
+WALL_TIME = re.compile(r"^Wall time: (\d+) min", re.M)
 REPORT_STATE = re.compile(r"State: `([^`]+)`")
 
 
@@ -1396,6 +1428,7 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     verdict = "FAIL" if failing else "INCOMPLETE" if incomplete else "PASS"
     spec = re.search(r"^Spec: `([^`]+)`", text, re.M)
     spec_path = lookup_spec(root, spec.group(1)) if spec else None
+    timing = load_timing(root) if spec_path else {}
     print(f"VERDICT {verdict}")
     for reason in failing or incomplete:
         print(f"REASON {reason}")
@@ -1410,9 +1443,23 @@ def cmd_verdict(args: argparse.Namespace) -> int:
         print(f"EVIDENCE {evidence}")
     elif spec:
         print(f"WARN spec not found: {spec.group(1)}; no Evidence line")
+    # Wall time follows Evidence: minutes from the spec's open start to now. Without a start, a line a
+    # PASS report already has stays (a forced rerun after the start closed).
+    wall = None
+    if spec_path:
+        slug = spec_slug(spec_path)
+        started = timing.get(slug, {}).get("started")
+        if started is None:
+            print(f"WARN no start time for {spec_path.name}")
+        else:
+            wall = f"Wall time: {max(1, round((time.time() - started) / 60))} min"
+            if verdict == "PASS":
+                del timing[slug]
+                save_timing(root, timing)
     if spec_path or not spec:
-        new_text = re.sub(r"(^Verdict[^\n]*?)(\r?\n)(?:Evidence: [^\n]*\n)?",
-                          lambda m: f"{m[1]}{m[2]}" + (f"Evidence: {evidence}{m[2]}" if evidence else ""),
+        new_text = re.sub(r"(^Verdict[^\n]*?)(\r?\n)(?:Evidence: [^\n]*\n)?(Wall time: [^\n]*\n)?",
+                          lambda m: f"{m[1]}{m[2]}" + (f"Evidence: {evidence}{m[2]}" if evidence else "")
+                          + (f"{wall}{m[2]}" if wall else m[3] or "" if old == "PASS" else ""),
                           new_text, count=1, flags=re.M)
     if new_text != text:
         report.write_bytes(new_text.encode("utf-8"))
@@ -1580,6 +1627,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
             "report": path.name,
             "pass": verdict.group(1) == "PASS",
             "fix_rounds": len(re.findall(r"^## Fix round", text, re.M)),
+            "wall": int(m.group(1)) if (m := WALL_TIME.search(text)) else None,
             "rules": {m.group(2) for line in sections.get("findings (confirmed)", "").splitlines()
                       if (m := FINDING_RULE.match(line.strip()))},
             "lint": {m.group(1) for line in sections.get("rules to add", "").splitlines()
@@ -1596,6 +1644,10 @@ def cmd_stats(args: argparse.Namespace) -> int:
     print(f"STATS {len(specs)} spec(s), {sum(len(r) for _, r in specs)} verify report(s)")
     print(f"FIRST-PASS {first_pass}/{len(specs)} ({100 * first_pass // len(specs)}%): PASS on the first verify, no fix round")
     print(f"FIX ROUNDS per spec: avg {sum(rounds) / len(rounds):.1f}, max {max(rounds)}")
+    walls = [w for _, reports in specs if (w := next((r["wall"] for r in reversed(reports)
+                                                      if r["pass"] and r["wall"] is not None), None)) is not None]
+    if walls:
+        print(f"WALL TIME to verified: median {statistics.median(walls):g} min over {len(walls)} spec(s)")
     for title, field in (("findings", "rules"), ("proposed lint rules", "lint")):
         seen: dict[str, list[str]] = {}
         for key, reports in specs:
