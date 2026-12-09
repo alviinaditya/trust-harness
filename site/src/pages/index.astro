@@ -1,0 +1,593 @@
+---
+// Home, "Night Shift": ported from the design canvas. Static HTML first; scripts/landing.ts adds the motion.
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
+import introBody from '../assets/intro-body.svg?raw';
+import helm from '../assets/helm.svg?raw';
+import SiteNav from '../components/SiteNav.astro';
+import '../styles/landing.css';
+
+const repo = 'https://github.com/alviinaditya/trust-harness';
+// The marketplace (owsem.id, defined in this repo) has to be added before its plugin can be installed.
+const install = ['claude plugin marketplace add alviinaditya/trust-harness', 'claude plugin install trust-harness@owsem.id'];
+
+type Seg = { t: string; c: string; b?: boolean };
+type Line = { hl?: boolean; segs: Seg[] };
+const L = (...s: [string, string?, boolean?][]): Line => ({ segs: s.map(([t, c = 'i', b]) => ({ t, c, b })) });
+const H = (...s: [string, string?, boolean?][]): Line => ({ ...L(...s), hl: true });
+const E = () => L([' ']);
+const ok: [string, string] = ['✓', 'p'];
+
+// Every transcript uses one label column (K) so the three tabs line up, and each has about the same
+// number of lines so switching tabs never leaves the terminal half empty.
+const K = (label: string): [string, string] => ['  ' + label.padEnd(11), 'm'];
+const no: [string, string] = ['✗', 'f'];
+const transcripts: Record<string, Line[]> = {
+	plan: [
+		L(['› ', 'a'], ['/trust-harness:plan ', 'i', true], ['"change the SSH port"', 'm']),
+		E(),
+		L(K('goal'), ['Customers change their server’s SSH port.']),
+		L(K('design'), ['One service method, written inside TenantTx.']),
+		L(K('tasks'), ['api/ssh/port.service.ts, ui/ssh/PortForm.tsx']),
+		E(),
+		L(K('criteria'), ['case       check', 'd']),
+		L(['  [x] ', 'a'], ['AC-1 saves a valid port    '], ['positive   test', 'm']),
+		L(['  [x] ', 'a'], ['AC-2 rejects 0 and 65536   '], ['negative   test', 'm']),
+		L(['  [x] ', 'a'], ['AC-3 refuses if suspended  '], ['negative   test', 'm']),
+		L(['  [x] ', 'a'], ['AC-4 other customer: 404   '], ['negative   test', 'm']),
+		L(['  [x] ', 'a'], ['AC-5 accepts 1 and 65535   '], ['edge       test', 'm']),
+		L(['  [x] ', 'a'], ['AC-6 message reads well    '], ['positive   manual', 'm']),
+		E(),
+		L(['  '], ok, [' spec saved in .harness/specs/']),
+	],
+	build: [
+		L(['› ', 'a'], ['/trust-harness:build', 'i', true]),
+		E(),
+		L(K('spec'), ['ssh-port, 2 tasks, 6 criteria']),
+		E(),
+		L(K('batch 1'), ['2 builders in parallel', 'a']),
+		L(K('  task 1'), ['api/ssh/port.service.ts']),
+		L(K('  task 2'), ['ui/ssh/PortForm.tsx']),
+		L(K('checks'), ['lint '], ok, ['  typecheck '], ok, ['  test '], no, [' 1 failing', 'f']),
+		L(K('retry'), ['task 1 goes to a fresh builder']),
+		L(K('checks'), ['lint '], ok, ['  typecheck '], ok, ['  test '], ok),
+		E(),
+		L(K('commit'), ['feat(ssh): change the SSH port']),
+		L(['  '], ok, [' 2 tasks built, no check skipped']),
+		E(),
+		L(K('next'), ['/trust-harness:verify', 'a']),
+	],
+	verify: [
+		L(['› ', 'a'], ['/trust-harness:verify', 'i', true]),
+		E(),
+		L(K('gates'), ['lint '], ok, ['  typecheck '], ok, ['  test '], ok),
+		L(K('review'), ['fresh reviewers that never saw the build']),
+		E(),
+		L(K('AC-1'), ['positive  ', 'm'], ['PASS        ', 'p', true], ['saves a valid port']),
+		L(K('AC-2'), ['negative  ', 'm'], ['PASS        ', 'p', true], ['422 shown, port kept']),
+		H(K('AC-3'), ['negative  ', 'm'], ['FAIL        ', 'f', true], ['suspended: returns 200']),
+		L(K('AC-4'), ['negative  ', 'm'], ['PASS        ', 'p', true], ['other customer: 404']),
+		L(K('AC-5'), ['edge      ', 'm'], ['PASS        ', 'p', true], ['accepts 1 and 65535']),
+		L(K('AC-6'), ['positive  ', 'm'], ['UNVERIFIED  ', 'm', true], ['needs a human: copy', 'm']),
+		E(),
+		L(K('major'), ['INV-1 ', 'w', true], ['port.service.ts:41 outside TenantTx '], ['F-12', 'd']),
+		E(),
+		L(K('verdict'), ['FAIL', 'f', true], ['  4 pass, 1 fail, 1 to check']),
+	],
+};
+const tabs = ['plan', 'build', 'verify'];
+
+const breaks = [
+	['The builder grades its own work.', 'Reviewers that never saw the build read the diff, and a skeptical verifier wants a test, a command, a traced code path, or a screenshot per criterion.'],
+	['Criteria cover only the happy path.', 'Every spec carries positive and negative cases. A negative case passes only when the error shows and nothing changed.'],
+	['Every scan finds “new” bugs.', 'A findings ledger tells new from known, invariants check a whole class of hole on every line, and CONVERGED tells you when to stop.'],
+	['Old features drift from their docs.', 'A feature map tracks every action users take: PASS, FAIL, or STALE as soon as its code changes.'],
+];
+
+const steps = [
+	{ n: '01', name: 'Plan', cmd: '/trust-harness:plan <feature>', title: 'Agree on what “done” means', out: '.harness/specs/', next: 'Build the spec, task by task.',
+		points: ['The agent restates the goal and proposes the smallest design that meets it.', 'It drafts acceptance criteria, and each one names how it is checked: test, command, review, proof or manual.', 'Accept them all in one click, tick the ones you want, or type your own.'] },
+	{ n: '02', name: 'Build', cmd: '/trust-harness:build [spec]', title: 'One builder per task', out: 'commits, per your policy', next: 'Verify every criterion.',
+		points: ['Builder subagents write the code, one per task. A large task is split across builders that own disjoint files and run in parallel.', 'After each batch the fast checks run once, and failures go back to a fresh builder.', 'Nobody passes a check by skipping tests or disabling lint rules.'] },
+	{ n: '03', name: 'Verify', cmd: '/trust-harness:verify [spec]', title: 'A verdict per criterion, with evidence', out: '.harness/reports/', next: 'Fix what failed, and turn what a linter could catch into a rule.',
+		points: ['Scripts run the gates first: lint, typecheck, tests.', 'Fresh reviewers that didn’t write the code read the diff against the rubric and your registered skills.', 'The verdict is PASS, FAIL or INCOMPLETE, and UNVERIFIED never counts as a pass.'] },
+	{ n: '04', name: 'Fix once', cmd: 'rules to add', title: 'Turn findings into rules', out: 'new lint rules, proven', next: 'Plan the next feature.',
+		points: ['Findings a linter could catch come with a “Rules to add” list.', 'Each rule is proven by a planted violation before it is trusted.', 'A mistake is fixed once, then blocked for good.'] },
+];
+
+const decides = [
+	{ q: 'Do the checks pass?', by: 'harness.py checks', kind: 'SCRIPT', where: 'shell', foot: 'decided by a script, no model tokens',
+		lines: [L(['$ ', 'd'], ['harness.py checks', 'i', true]), L(['  lint '], ok, ['  typecheck '], ok, ['  test '], ok), L(['  exit 0', 'p'])] },
+	{ q: 'Is the history tidy and free of secrets?', by: 'harness.py git', kind: 'SCRIPT', where: 'shell', foot: 'decided by a script, no model tokens',
+		lines: [L(['$ ', 'd'], ['harness.py git', 'i', true]), L(['  commit format '], ok, ['  secrets: none found']), L(['  exit 0', 'p'])] },
+	{ q: 'Do names follow the convention?', by: 'harness.py naming', kind: 'SCRIPT', where: 'shell', foot: 'decided by a script, no model tokens',
+		lines: [L(['$ ', 'd'], ['harness.py naming', 'i', true]), L(['  files and folders follow the convention '], ok), L(['  exit 0', 'p'])] },
+	{ q: 'Is the code tidy, lean, idiomatic?', by: 'quality-reviewer + your skills', kind: 'MODEL', where: 'quality-reviewer on Opus', foot: 'judged by a fresh reviewer, tokens spent on judgment only',
+		lines: [L(['› ', 'a'], ['reads a diff it never wrote', 'i', true]), L(['  rubric  ', 'm'], ['tidy, bloat, practice, naming, docs']), L(['  plus    ', 'm'], ['your registered skills and guides'])] },
+	{ q: 'Does each criterion hold?', by: 'ac-verifier, with evidence', kind: 'MODEL', where: 'ac-verifier on Opus', foot: 'judged by a skeptical verifier, with evidence per criterion',
+		lines: [L(['› ', 'a'], ['AC-3  refuses while suspended', 'i', true]), L(['  evidence  ', 'm'], ['test returns 200, port overwritten']), L(['  verdict   ', 'm'], ['FAIL', 'f', true])] },
+	{ q: 'Is the scanning done?', by: 'harness.py findings show', kind: 'SCRIPT', where: 'shell', foot: 'decided by a script, no model tokens',
+		lines: [L(['$ ', 'd'], ['harness.py findings show', 'i', true]), L(['  run 4: 0 new, run 5: 0 new']), L(['  CONVERGED', 'p', true])] },
+];
+
+const catalog = [
+	['FAIL', 'test-deploy', 'AC 5/1/0'],
+	['STALE', 'image-check', '2 commits since PASS'],
+	['PASS', 'item', 'AC 7/0/0'],
+	['PASS', 'version', 'AC 9/0/0'],
+	['PASS', 'edit-published', 'AC 8/0/0'],
+];
+const runs = [6, 4, 3, 0, 0];
+const pts = runs.map((n, i) => [40 + i * 85, 160 - n * 20]);
+// Context audit picture: line width (%) and what the audit did with it (k keep, d delete, l enforce with a lint rule).
+const docLines: [number, string][] = [[78, 'k'], [62, 'd'], [86, 'k'], [54, 'l'], [70, 'd'], [90, 'k'], [48, 'k'], [66, 'd'], [80, 'k']];
+const grades = [['tidy', 'A', 92, 'pass'], ['bloat', 'B', 76, 'ink'], ['practice', 'C', 54, 'warn'], ['naming', 'D', 30, 'fail']];
+const rerun: [string, boolean, number][] = [['lint', true, 0], ['typecheck', true, 0], ['test', false, 72]];
+const configToml = `[[step]]
+id    = "test"
+kind  = "command"
+run   = "pnpm test"
+
+[[step]]
+id    = "react-practices"
+kind  = "review"
+skill = "vercel-react-best-practices"
+paths = ["**/*.tsx"]
+
+[[invariant]]
+id        = "INV-1"
+statement = "Tenant data is written only inside TenantTx."
+check     = "lint"`;
+const provers = ['Dafny', 'Verus', 'Kani', 'Frama-C', 'SPARK', 'Lean', 'TLA+'];
+const caps = ['plan: 6 criteria approved', 'build: 2 builders in parallel', 'verify: AC-3 FAIL, to a fresh builder', 'build: fix for AC-3', 'verify: every criterion holds'];
+const arrow = '<svg class="arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6l-6 6"/></svg>';
+const plus = '<path d="M5.5 0v11M0 5.5h11" stroke="currentColor"/>';
+const chev = '<path d="M1.5 1l4 3.5l-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>';
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Trust Harness: trust the code your agent wrote</title>
+		<meta name="description" content="A Claude Code plugin: plan with acceptance criteria you approve, verify with scripts and reviewers that never saw the build." />
+		<meta name="theme-color" content="#0C0D0F" />
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<script is:inline>
+			// The intro plays on every load of the home page, never with reduced motion; decided before paint.
+			document.documentElement.dataset.intro = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'done' : 'play';
+		</script>
+	</head>
+	<body class="nx">
+		<div class="intro" data-intro-layer aria-hidden="true">
+			<div class="intro-bg" data-introbg></div>
+			<div class="intro-box" data-introbox>
+				<svg class="trust-intro" viewBox="8 40 268 46" width="100%" style="display:block;overflow:visible" set:html={introBody}></svg>
+			</div>
+			<button type="button" class="ghost mono intro-skip" data-skip tabindex="-1">skip intro</button>
+		</div>
+
+		<SiteNav />
+
+		<main>
+			<section id="install" class="band">
+				<div class="rail hero">
+					<div class="hero-grid">
+						<div class="hero-copy">
+							<a data-hero class="mono pill" href={repo}><span class="dot"></span>Open-source Claude Code plugin</a>
+							<h1 aria-label="Trust the code your agent wrote.">
+								{'Trust the code your agent wrote.'.split(' ').map((w) => (
+									<span class="wm" aria-hidden="true"><span data-w>{w}</span></span>
+								))}
+							</h1>
+							<p data-hero class="lede">Plan with acceptance criteria you approve. Verify with scripts and reviewers that never saw the build.</p>
+							<div data-hero class="ctas">
+								<a class="solid accent big" data-mag href="/start/install/">Install the plugin<Fragment set:html={arrow} /></a>
+								<a class="ghost outline big" href="/start/workflow/">Read the docs</a>
+							</div>
+							<div data-hero class="install-box">
+								<div class="code-head">
+									<div class="lights" aria-hidden="true"><span></span><span></span><span></span></div>
+									<span class="mono dim small">install</span>
+									<button type="button" class="tab mono" data-copy={install.join('\n')}>copy</button>
+								</div>
+								<pre>{install.map((line) => <div><span class="dim">$ </span>{line}</div>)}</pre>
+							</div>
+						</div>
+
+						<div data-hero class="term-wrap">
+							<div class="term">
+								<div class="term-head">
+									<div class="lights" aria-hidden="true"><span></span><span></span><span></span></div>
+									<div class="term-tabs" role="tablist" aria-label="Example session">
+										{tabs.map((t) => (
+											<button type="button" role="tab" class="tab mono" data-termtab={t} aria-selected={t === 'verify' ? 'true' : 'false'}>{t}</button>
+										))}
+									</div>
+									<span class="mono dim small">~/server-panel</span>
+								</div>
+								<div class="term-body">
+									{tabs.map((t) => (
+										<div data-term={t} role="tabpanel" hidden={t !== 'verify'}>
+											{transcripts[t].map((ln) => (
+												<div class="mono tl" data-line data-hl={ln.hl ? 'true' : undefined}>
+													{ln.segs.map((g) => <span class={`c-${g.c}${g.b ? ' b' : ''}`}>{g.t}</span>)}
+												</div>
+											))}
+										</div>
+									))}
+									<div class="mono tl"><span class="c-a">› </span><span class="caret"></span></div>
+								</div>
+							</div>
+						</div>
+					</div>
+					<div class="facts">
+						<div data-fact><div class="mono dim small">runs in</div><div>Claude Code</div></div>
+						<div data-fact><div class="mono dim small">needs</div><div>git and Python 3.11+</div></div>
+						<div data-fact><div class="mono dim small">works with</div><div>Any stack, one config file</div></div>
+						<div data-fact><div class="mono dim small">license</div><div>MIT</div></div>
+					</div>
+				</div>
+			</section>
+
+			<section class="band">
+				<div class="rail sec">
+					<svg data-plus class="plus l" width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" set:html={plus}></svg>
+					<svg data-plus class="plus r" width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" set:html={plus}></svg>
+					<div class="split">
+						<div data-reveal class="split-head">
+							<h2>Where trust breaks, and what replaces it</h2>
+							<p class="sub">Agents write code fast. The trouble is knowing whether it does what you meant, and whether it still does next month.</p>
+						</div>
+						<div class="prows">
+							{breaks.map(([h, p], i) => (
+								<div class="prow" data-reveal>
+									<span class="mono dim">{String(i + 1).padStart(2, '0')}</span>
+									<h3>{h}</h3>
+									<p>{p}</p>
+								</div>
+							))}
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section id="loop" class="band">
+				<div class="rail sec">
+					<svg data-plus class="plus l" width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" set:html={plus}></svg>
+					<svg data-plus class="plus r" width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" set:html={plus}></svg>
+					<div data-reveal class="loop-head">
+						<div class="loop-copy">
+							<h2>One loop, four steps</h2>
+							<p class="sub">Run <code>/trust-harness:init</code> once per project to detect the stack and write the config. Then every feature goes around the same loop.</p>
+						</div>
+						<div class="flow-wrap" data-flowwrap>
+							<div class="flow" data-flow role="img" aria-label="Plan, build, verify. A failing criterion goes back to a fresh builder, and the loop ends at PASS.">
+								<div class="fn mono" data-fn="plan">plan</div>
+								<div class="fline"><span class="ffill" data-ffill></span><svg class="farrow" data-farrow width="7" height="9" viewBox="0 0 7 9" aria-hidden="true" set:html={chev}></svg></div>
+								<div class="fn mono" data-fn="build">build</div>
+								<div class="fline"><span class="ffill" data-ffill></span><svg class="farrow" data-farrow width="7" height="9" viewBox="0 0 7 9" aria-hidden="true" set:html={chev}></svg></div>
+								<div class="fn mono" data-fn="verify">verify</div>
+								<div class="fline"><span class="ffill pass" data-ffill></span><svg class="farrow" data-farrow width="7" height="9" viewBox="0 0 7 9" aria-hidden="true" set:html={chev}></svg></div>
+								<div class="fn pass mono" data-fn="pass">PASS</div>
+								<div class="floop" data-floop>
+									<svg class="farrow up" data-fup width="9" height="7" viewBox="0 0 9 7" aria-hidden="true"><path d="M1 6L4.5 1.5L8 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+									<span class="mono floop-label">FAIL</span>
+								</div>
+								<span class="fdot" data-fdot aria-hidden="true"></span>
+							</div>
+							<div class="flow-foot">
+								<div class="caps">
+									{caps.map((c, i) => <span class="mono" data-fcap style={i ? 'opacity:0' : undefined}>{c}</span>)}
+								</div>
+								<span class="mono dim small">loops until PASS</span>
+							</div>
+						</div>
+					</div>
+
+					<div data-reveal class="steps" data-tabs role="tablist" aria-label="The four steps">
+						<span class="ind" data-ind aria-hidden="true"></span>
+						{steps.map((s, i) => (
+							<button type="button" role="tab" data-stepbtn={i} aria-selected={i === 0 ? 'true' : 'false'}>
+								<span class="mono num">{s.n}</span>
+								<span class="name">{s.name}</span>
+								<span class="mono cmd">{s.cmd}</span>
+							</button>
+						))}
+					</div>
+					<div data-reveal class="step-detail">
+						{steps.map((s, i) => (
+							<div class="step-pane" data-steppane={i} role="tabpanel" hidden={i !== 0}>
+								<div class="step-main">
+									<h3 data-pt>{s.title}</h3>
+									<div class="points">
+										{s.points.map((p) => (
+											<div data-pt class="point"><span class="c-a"><svg class="ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6l-6 6"></path></svg></span><span>{p}</span></div>
+										))}
+									</div>
+								</div>
+								<div class="step-side">
+									<span class="mono dim small">leaves behind</span>
+									<div class="mono out">{s.out}</div>
+									<span class="mono dim small then">then</span>
+									<span class="next">{s.next}</span>
+								</div>
+							</div>
+						))}
+					</div>
+				</div>
+			</section>
+
+			<section id="evidence" class="band">
+				<div class="rail sec">
+					<svg data-plus class="plus l" width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" set:html={plus}></svg>
+					<svg data-plus class="plus r" width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" set:html={plus}></svg>
+					<div data-reveal class="ev-head">
+						<h2>A script decides whatever a script can</h2>
+						<p class="sub">Pass or fail, commit format, names, secrets and whether scanning is done come from a Python CLI. Model tokens go to judgment only: is this tidy, lean and correct.</p>
+					</div>
+
+					<div class="bento">
+						<div class="brow">
+							<div class="bcol wide">
+								<div class="tile grow" data-reveal data-dtile>
+									<div class="tile-top">
+										<h3>Who decides what</h3>
+										<div class="seg" role="group" aria-label="Filter by who decides">
+											<button type="button" class="mono" data-dfilter="all" aria-pressed="true">all 6</button>
+											<button type="button" class="mono" data-dfilter="SCRIPT" aria-pressed="false">script 4</button>
+											<button type="button" class="mono" data-dfilter="MODEL" aria-pressed="false">model 2</button>
+										</div>
+									</div>
+									<p class="tile-p">Pick a question to see who answers it. Builders run on Sonnet; reviewers and the verifier on Opus.</p>
+									<div class="dbar" aria-hidden="true"><span data-dbar="SCRIPT"></span><span data-dbar="MODEL"></span></div>
+									<div class="mono dbar-legend"><span>4 answered by a script</span><span class="c-a">2 judged by a model</span></div>
+									<div class="drows">
+									{decides.map((d, i) => (
+										<button type="button" class="drow" data-drow={i} data-kind={d.kind} aria-pressed={i === 0 ? 'true' : 'false'}>
+											<span class="c-a caretcol"><svg class="ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6l-6 6"></path></svg></span>
+											<span class="q">{d.q}</span>
+											<span class="mono by">{d.by}</span>
+											<span class={`mono kind ${d.kind === 'MODEL' ? 'c-a' : 'c-m'}`}>{d.kind}</span>
+										</button>
+									))}
+									</div>
+									<div class="dsel" aria-live="polite">
+										{decides.map((d, i) => (
+											<div data-dsel={i} hidden={i !== 0}>
+												<div class="dsel-head"><span class="mono dim small">{d.where}</span><span class={`mono kind ${d.kind === 'MODEL' ? 'c-a' : 'c-m'}`}>{d.kind}</span></div>
+												<div class="dsel-body">
+													{d.lines.map((ln) => (
+														<div class="mono dl" data-dline>{ln.segs.map((g) => <span class={`c-${g.c}${g.b ? ' b' : ''}`}>{g.t}</span>)}</div>
+													))}
+												</div>
+												<div class="mono dsel-foot">{d.foot}</div>
+											</div>
+										))}
+									</div>
+								</div>
+							</div>
+							<div class="bcol narrow">
+								<div class="tile v" data-reveal data-on="bars">
+									<div class="tile-top base">
+										<h3>Scans that converge</h3>
+										<span class="mono small c-p" data-conv>CONVERGED</span>
+									</div>
+									<p class="tile-p">New blocker and major findings per run. Two clean runs in a row and it says stop.</p>
+									<div class="viz chart" aria-hidden="true">
+										<svg viewBox="0 0 420 196" class="cv">
+											<defs>
+												<linearGradient id="cv-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent);stop-opacity:.24"></stop><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"></stop></linearGradient>
+											</defs>
+											{[40, 80, 120].map((y) => <line x1="16" x2="404" y1={y} y2={y} class="cv-grid"></line>)}
+											<line x1="16" x2="404" y1="160" y2="160" class="cv-base"></line>
+											<path data-area class="cv-area" d={`M${pts.map(([x, y]) => `${x},${y}`).join(' L')} L380,160 L40,160 Z`}></path>
+											<path data-line class="cv-line" d={`M${pts.map(([x, y]) => `${x},${y}`).join(' L')}`}></path>
+											{pts.map(([x, y], i) => (
+												<g transform={`translate(${x} ${y})`}><g data-cpt>
+													{runs[i] === 0 && <circle r="9" class="cv-ring"></circle>}
+													<circle r="4.5" class={runs[i] ? 'cv-pt' : 'cv-pt ok'}></circle>
+													<text y="-14" text-anchor="middle" class={runs[i] ? 'cv-num' : 'cv-num ok'} data-count={runs[i]}>{runs[i]}</text>
+												</g></g>
+											))}
+											{pts.map(([x], i) => <text x={x} y="186" text-anchor="middle" class="cv-x">run {i + 1}</text>)}
+										</svg>
+									</div>
+								</div>
+								<div class="tile v grow" data-reveal>
+									<div class="tile-top base">
+										<h3>Verify what already exists</h3>
+										<span class="mono small dim">feature map</span>
+									</div>
+									<p class="tile-p">Map a product into areas and actions. Each action keeps its own verdict.</p>
+									<div class="viz fmap">
+										<div class="mono fm-root"><span class="fm-node" aria-hidden="true"></span>catalog<span class="dim">area, 5 actions</span></div>
+										<div class="fm-list">
+											{catalog.map(([s, name, meta], i) => (
+												<div class="mono fm-row" style={`--i:${i}`}>
+													<span class={`b st-${s.toLowerCase()}`}><span class={`fm-dot st-${s.toLowerCase()}`} aria-hidden="true"></span>{s}</span>
+													<span class="fm-name">{name}</span>
+													<span class="dim fm-meta">{meta}</span>
+												</div>
+											))}
+										</div>
+									</div>
+								</div>
+							</div>
+						</div>
+
+						<div class="brow">
+							<div class="tile v f4" data-reveal data-on="count">
+								<h3>Context audit</h3>
+								<p class="tile-p">Every rule in CLAUDE.md and the guides gets sorted: keep it, enforce it with a lint rule, or delete it. On a sample monorepo, about a third could go.</p>
+								<div class="viz" aria-hidden="true">
+									<div class="vcard doc">
+										<div class="mono vc-head"><span>CLAUDE.md</span><span class="c-a">~<span data-count="35">35</span>% removable</span></div>
+										<div class="doc-body">
+											{docLines.map(([w, k]) => (
+												<div class={`dline ${k}`} style={`--w:${w}%`}><i></i>{k === 'd' && <span class="mono tag">delete</span>}{k === 'l' && <span class="mono tag">lint rule</span>}</div>
+											))}
+										</div>
+										<span class="doc-scan"></span>
+									</div>
+								</div>
+							</div>
+							<div class="tile v f5" data-reveal>
+								<h3>Stronger evidence</h3>
+								<p class="tile-p">Property-based tests, formal verification and model checking, with guards that block proof escape hatches.</p>
+								<div class="viz marq" aria-hidden="true">
+									{[0, 3, 5].map((shift, r) => (
+										<div class={`mq-row${r % 2 ? ' rev' : ''}`}>
+											<div class="mq-track">
+												{[...provers.slice(shift), ...provers.slice(0, shift), ...provers.slice(shift), ...provers.slice(0, shift)].map((p) => <span class="mono chip">{p}</span>)}
+											</div>
+										</div>
+									))}
+									<div class="proof">
+										<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10c-4-1.7-7-5.5-7-10V6z"></path><path d="M8.8 12.2l2.2 2.2l4.2-4.6"></path></svg>
+										<div><b class="mono">machine-checked</b><span class="mono dim">pass or fail from the tool</span></div>
+									</div>
+								</div>
+								<div class="sr-only">Supported tools: {provers.join(', ')}.</div>
+							</div>
+							<div class="tile v f3" data-reveal>
+								<h3>Multi-repo workspaces</h3>
+								<p class="tile-p">One environment repo holds the setup. One spec can span every repo in it.</p>
+								<div class="viz ws" aria-hidden="true">
+									<svg class="ws-lines" viewBox="0 0 300 196" preserveAspectRatio="none">
+										{[50, 150, 250].map((x) => <path d={`M150,84 C150,116 ${x},112 ${x},144`} class="ws-base" vector-effect="non-scaling-stroke"></path>)}
+										{[50, 150, 250].map((x, i) => <path d={`M150,84 C150,116 ${x},112 ${x},144`} class="ws-flow" style={`--i:${i}`} vector-effect="non-scaling-stroke"></path>)}
+									</svg>
+									<div class="vcard mono ws-env"><span class="dim">environment/</span><span>.harness/workspace.toml</span><span class="dim">.harness/repos/&lt;name&gt;/</span></div>
+									<div class="mono ws-repos">{['contracts', 'gateway', 'agent'].map((r) => <span>{r}</span>)}</div>
+								</div>
+								<code class="mono viz-note c-a">checks --workspace</code>
+							</div>
+						</div>
+
+						<div class="brow">
+							<div class="tile v f5" data-reveal data-on="grades">
+								<h3>Audit existing code</h3>
+								<p class="tile-p">The same lenses over code that already exists. The report grades each question.</p>
+								<div class="viz" aria-hidden="true">
+									<div class="vcard report">
+										<div class="mono vc-head"><span>audit report</span><span class="dim">graded A to D</span></div>
+										{grades.map(([q, g, w, c]) => (
+											<div class="rrow">
+												<span class="mono">{q}</span>
+												<span class="meter"><i data-meter style={`--w:${w}%;--c:var(--${c})`}></i></span>
+												<b class="mono grade" style={`color:var(--${c})`}>{g}</b>
+											</div>
+										))}
+									</div>
+								</div>
+							</div>
+							<div class="tile v f4" data-reveal data-on="runs">
+								<h3>Token and time economy</h3>
+								<p class="tile-p">Scripted gates, partial reruns, and a STATE fingerprint that skips re-verifying code that didn’t change.</p>
+								<div class="viz" aria-hidden="true">
+									<div class="vcard mono runs">
+										<div class="vc-head"><span>rerun after a fix</span></div>
+										{rerun.map(([step, cached, w]) => (
+											<div class="rrun">
+												<span>{step}</span>
+												{cached ? <span class="cached" data-cached>PASS (cached)</span> : <span class="meter"><i data-rbar style={`--w:${w}%;--c:var(--accent)`}></i></span>}
+											</div>
+										))}
+										<div class="rrun runs-foot"><span>same STATE</span><span class="verified">VERIFIED</span></div>
+									</div>
+								</div>
+							</div>
+							<div class="tile v f5" data-reveal>
+								<h3>Stays out of your history</h3>
+								<p class="tile-p">Specs, reports and logs live in <code>.harness/</code>, listed in <code>.git/info/exclude</code>. Commit the config if you want.</p>
+								<div class="viz hist" aria-hidden="true">
+									<div class="lane">
+										{['feat(ssh)', 'test(ssh)', 'fix(ssh)'].map((c) => <span class="mono commit"><i></i>{c}</span>)}
+										<span class="mono commit head"><i></i>HEAD</span>
+									</div>
+									<span class="mono gs">git status: clean</span>
+									<div class="hx-link"><span><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></span></div>
+									<div class="vcard mono hx"><span class="hx-tag">excluded</span><span>.harness/</span><span class="dim">  specs/ reports/ logs/</span></div>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section class="band">
+				<div class="rail sec">
+					<svg data-plus class="plus l" width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" set:html={plus}></svg>
+					<svg data-plus class="plus r" width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" set:html={plus}></svg>
+					<div class="cfg">
+						<div data-reveal class="panel cfg-file">
+							<div class="code-head">
+								<div class="lights" aria-hidden="true"><span></span><span></span><span></span></div>
+								<span class="mono dim small">.harness/config.toml</span>
+								<button type="button" class="tab mono" data-copy={configToml}>copy</button>
+							</div>
+							<pre><span class="c-m">[[step]]</span>
+<span class="c-a">id</span>    = "test"
+<span class="c-a">kind</span>  = "command"
+<span class="c-a">run</span>   = "pnpm test"
+
+<span class="c-m">[[step]]</span>
+<span class="c-a">id</span>    = "react-practices"
+<span class="c-a">kind</span>  = "review"
+<span class="c-a">skill</span> = "vercel-react-best-practices"
+<span class="c-a">paths</span> = ["**/*.tsx"]
+
+<span class="c-m">[[invariant]]</span>
+<span class="c-a">id</span>        = "INV-1"
+<span class="c-a">statement</span> = "Tenant data is written only inside TenantTx."
+<span class="c-a">check</span>     = "lint"</pre>
+						</div>
+						<div data-reveal class="cfg-copy">
+							<h2>Your stack, your tracker, your repos</h2>
+							<p class="sub">Every linter, test runner and best-practice skill is one block in one file.</p>
+							<div class="kinds">
+								<div><code>command</code><span>Passes on exit 0.</span></div>
+								<div><code>review</code><span>A skill or guide the reviewer applies to matching paths.</span></div>
+								<div><code>agent</code><span>A specialist subagent.</span></div>
+							</div>
+							<p class="sub small-sub">Specs and verdicts mirror to any board with an MCP server, and one spec can span a whole multi-repo workspace.</p>
+							<a class="ghost outline big more" href="/reference/config/">Every config key<Fragment set:html={arrow} /></a>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section class="band cta">
+				<div class="rail cta-in">
+					<div data-reveal class="cta-copy">
+						<h2>Start with one feature.</h2>
+						<p>Install, run <code>/trust-harness:init</code> in your project, and plan the next thing you build.</p>
+					</div>
+					<a class="solid on big" data-reveal data-mag href="/start/install/">Install the plugin<Fragment set:html={arrow} /></a>
+				</div>
+			</section>
+		</main>
+
+		<footer class="band foot">
+			<div class="rail foot-in">
+				<div class="foot-left">
+					<span class="mascot" set:html={helm}></span>
+					<span class="foot-name">Trust Harness</span><span class="foot-meta">MIT License</span><span class="foot-meta">Made by <a href="https://owsem.id">owsem.id</a></span>
+				</div>
+				<div class="foot-links">
+					<a class="ghost" href="/start/install/">Docs</a>
+					<a class="ghost" href="/reference/config/">Reference</a>
+					<a class="ghost" href={repo}>GitHub</a>
+				</div>
+			</div>
+		</footer>
+
+		<script>
+			import { start } from '../scripts/landing';
+			start();
+		</script>
+	</body>
+</html>

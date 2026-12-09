@@ -1,0 +1,24 @@
+---
+// The wordmark used in every header. Where a page has no intro of its own, the mark plays the intro's
+// sequence itself, sped up to fit a header; on the home page the big intro flies into it, so it starts finished.
+import introBody from '../assets/intro-body.svg?raw';
+import introCss from '../assets/intro.css?raw';
+
+interface Props { animate?: boolean }
+const { animate = true } = Astro.props;
+---
+
+<style is:inline set:html={introCss}></style>
+<span class="brand-mark" data-logo>
+	<svg class="trust-intro" viewBox="8 40 268 46" width="175" height="30" aria-hidden="true" style={`--owsem-intro-unit:${animate ? '0.38s' : '0s'};display:block;overflow:visible`} set:html={introBody}></svg>
+</span>
+
+<style is:global>
+	.brand-mark { display: block; width: 175px; height: 30px; line-height: 0; }
+	/* Idle, the mark blinks twice every few seconds; hovering plays the mark's own quicker blink. */
+	@keyframes th-idle-blink { 0%, 88%, 100% { transform: scaleY(1); } 90% { transform: scaleY(.12); } 92% { transform: scaleY(1); } 95% { transform: scaleY(.12); } 97% { transform: scaleY(1); } }
+	.brand-mark .e { animation: th-idle-blink 6s 2.5s infinite; }
+	@media (max-width: 720px) {
+		.brand-mark, .brand-mark svg { width: 146px; height: 25px; }
+	}
+</style>

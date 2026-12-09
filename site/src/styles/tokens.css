@@ -1,0 +1,22 @@
+/* Night Shift colours, from the design canvas. Shared by the landing page and the docs. */
+:root {
+	--accent: #a6e35f;
+	--bg: #0c0d0f;
+	--panel: #121316;
+	--panel2: #18191d;
+	--line: #24262b;
+	--line2: #34373d;
+	--ink: #ededea;
+	--muted: #8d9098;
+	--dim: #62666e;
+	--pass: #9bdb6a;
+	--fail: #f2705e;
+	--warn: #e3b04b;
+	--on: #0c0d0f;
+	--owsem-ink: var(--ink);
+	--owsem-paper: var(--bg);
+	--owsem-accent: var(--accent);
+	color-scheme: dark;
+	scroll-behavior: smooth;
+	scrollbar-gutter: stable;
+}

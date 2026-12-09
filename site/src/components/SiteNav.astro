@@ -1,0 +1,23 @@
+---
+// The home page header, shared with the 404 page.
+import Logo from './Logo.astro';
+
+const repo = 'https://github.com/alviinaditya/trust-harness';
+const home = Astro.url.pathname === '/';
+const at = (hash: string) => (home ? hash : `/${hash}`);
+---
+
+<header class="top">
+	<nav class="rail top-nav" aria-label="Main">
+		<a class="brand" href="/" aria-label="Trust Harness home">
+			<Logo animate={!home} />
+		</a>
+		<div class="top-links">
+			<a class="ghost" data-navi href="/start/install/">Docs</a>
+			<a class="ghost opt" data-navi href={at('#loop')}>How it works</a>
+			<a class="ghost opt" data-navi href={at('#evidence')}>Features</a>
+			<a class="ghost opt" data-navi href={repo}>GitHub</a>
+			<a class="solid ink" data-navi href={at('#install')}>Install</a>
+		</div>
+	</nav>
+</header>

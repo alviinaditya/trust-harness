@@ -1,0 +1,21 @@
+{
+  "name": "trust-harness-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/sync-docs.mjs",
+    "dev": "node scripts/sync-docs.mjs && astro dev",
+    "build": "node scripts/sync-docs.mjs && astro build && pagefind --site dist",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "astro": "^7.4.14",
+    "astro-expressive-code": "^0.44.4",
+    "gsap": "^3.15.1"
+  },
+  "devDependencies": {
+    "pagefind": "^1.6.0"
+  }
+}

@@ -1,0 +1,85 @@
+---
+// 404 in the home page's style.
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
+import helm from '../assets/helm.svg?raw';
+import SiteNav from '../components/SiteNav.astro';
+import '../styles/landing.css';
+
+const pages = [
+	['/start/install/', 'Install', 'two commands in Claude Code'],
+	['/start/workflow/', 'Workflow', 'plan, build, verify, fix once'],
+	['/reference/config/', 'Configuration', 'every key in config.toml'],
+];
+---
+
+<!doctype html>
+<html lang="en" data-intro="done">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Page not found | Trust Harness</title>
+		<meta name="robots" content="noindex" />
+		<meta name="theme-color" content="#0C0D0F" />
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+	</head>
+	<body class="nx">
+		<SiteNav />
+		<main class="band nf">
+			<div class="rail nf-in">
+				<div class="nf-copy">
+					<p class="mono pill"><span class="dot nf-dot"></span>Error 404: page not found</p>
+					<h1>Nothing to verify here.</h1>
+					<p class="lede">The link may be old, or the page moved when the docs were reorganised. These are the usual places to start.</p>
+					<div class="ctas">
+						<a class="solid accent big" href="/">Back to home</a>
+						<a class="ghost outline big" href="/start/install/">Read the docs</a>
+					</div>
+				</div>
+				<div class="term nf-term">
+					<div class="term-head">
+						<div class="lights" aria-hidden="true"><span></span><span></span><span></span></div>
+						<span class="mono dim small">verify</span>
+						<span></span>
+					</div>
+					<div class="term-body">
+						<div class="mono tl"><span class="c-a">› </span><span class="b">GET </span><span data-path>this page</span></div>
+						<div class="mono tl"> </div>
+						<div class="mono tl"><span class="c-m">  AC-1       positive  </span><span class="c-f b">FAIL  </span>page exists</div>
+						<div class="mono tl"><span class="c-m">  evidence   </span>404, no route at this path</div>
+						<div class="mono tl"> </div>
+						<div class="mono tl"><span class="c-m">  try instead</span></div>
+						{pages.map(([href, title, note]) => (
+							<a class="mono tl nf-link" href={href}><span class="c-a">  › </span>{title.padEnd(15)}<span class="dim">{note}</span></a>
+						))}
+					</div>
+				</div>
+			</div>
+		</main>
+		<footer class="band foot">
+			<div class="rail foot-in">
+				<div class="foot-left">
+					<span class="mascot" set:html={helm} />
+					<span class="foot-name">Trust Harness</span><span class="foot-meta">MIT License</span><span class="foot-meta">Made by <a href="https://owsem.id">owsem.id</a></span>
+				</div>
+			</div>
+		</footer>
+		<script is:inline>
+			const el = document.querySelector('[data-path]');
+			if (el) el.textContent = location.pathname;
+		</script>
+	</body>
+</html>
+
+<style>
+	.nf { border-bottom: 1px solid var(--line); }
+	.nf-in { min-height: calc(100vh - 130px); padding: 96px clamp(20px, 4vw, 56px); display: flex; flex-wrap: wrap; align-items: center; gap: 48px 64px; }
+	.nf-copy { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 22px; }
+	.nf-dot { background: var(--fail); }
+	.nf-term { flex: 1 1 440px; min-width: 0; }
+	.nf-term .term-head { min-height: 44px; }
+	.nf-term .term-body { min-height: 0; }
+	.nf-link { display: block; text-decoration: none; border-radius: 4px; transition: background-color .2s; }
+	.nf-link:hover { background: var(--panel2); }
+</style>
