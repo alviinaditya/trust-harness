@@ -586,6 +586,63 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("VERDICT FAIL", out)
         self.assertIn("REASON AC-2 is FAIL", out)
 
+    def evidence_report(self, acs, spec="2026-12-09-x"):
+        methods = ["test", "command", "proof", "review", "manual", "test"]
+        blocks = "".join(f"- [ ] AC-{i}: t\n  - method: {m}\n  - how: h\n" for i, m in enumerate(methods, 1))
+        self.write(f".harness/specs/{spec}.md", f"# S\n\n## Acceptance criteria\n{blocks}")
+        report = self.verdict_report(acs=acs)
+        text = Path(report).read_text()
+        Path(report).write_text(text.replace("\n\n## Acceptance", f"\nSpec: `.harness/specs/{spec}.md`\n\n## Acceptance", 1))
+        return report
+
+    def test_verdict_counts_passed_acs_by_method_and_writes_the_evidence_line_once(self):
+        report = self.evidence_report(("PASS", "PASS", "PASS", "PASS", "FAIL", "UNVERIFIED"))
+        want = "3 executed (test/command/proof), 1 judged (review), 0 manual"
+        code, out = self.run_cli("verdict", report)
+        self.assertIn(f"EVIDENCE {want}\n", out)
+        self.assertLess(out.index("VERDICT"), out.index("EVIDENCE"))
+        self.run_cli("verdict", report)
+        lines = Path(report).read_text().splitlines()
+        self.assertEqual(sum(l.startswith("Evidence: ") for l in lines), 1)
+        at = next(i for i, l in enumerate(lines) if l.startswith("Verdict:"))
+        self.assertEqual(lines[at + 1], f"Evidence: {want}")
+        self.assertTrue(lines[at + 2].startswith("Spec: "))
+
+    def test_verdict_replaces_a_stale_evidence_line_and_keeps_crlf(self):
+        report = self.evidence_report(("PASS",) * 5)
+        text = Path(report).read_text().replace("\nSpec:", "\nEvidence: old\nSpec:", 1)
+        Path(report).write_bytes(text.replace("\n", "\r\n").encode())
+        self.run_cli("verdict", report)
+        data = Path(report).read_bytes()
+        self.assertEqual(data.count(b"Evidence: "), 1)
+        self.assertIn(b"Evidence: 3 executed (test/command/proof), 1 judged (review), 1 manual\r\nSpec: ", data)
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+
+    def test_verdict_writes_no_evidence_for_spec_none_and_counts_unknown_acs(self):
+        report = self.verdict_report(acs=("PASS",))
+        Path(report).write_text(Path(report).read_text().replace("\n\n## Acceptance", "\nSpec: none\n\n## Acceptance", 1))
+        before = Path(report).read_bytes()
+        self.assertEqual(self.run_cli("verdict", report), (0, "VERDICT PASS\n"))
+        self.assertEqual(Path(report).read_bytes(), before)
+        Path(report).write_text(Path(report).read_text().replace("\nSpec:", "\nEvidence: old\nSpec:", 1))
+        self.assertEqual(self.run_cli("verdict", report), (0, "VERDICT PASS\n"))
+        self.assertNotIn("Evidence:", Path(report).read_text())
+        report = self.evidence_report(("PASS",) * 7)
+        code, out = self.run_cli("verdict", report)
+        self.assertIn("EVIDENCE 4 executed (test/command/proof), 1 judged (review), 1 manual, 1 unknown\n", out)
+
+    def test_verdict_with_a_missing_spec_warns_and_still_exits_by_the_verdict(self):
+        report = self.evidence_report(("PASS", "FAIL"), spec="2026-12-09-x")
+        (self.root / ".harness/specs/2026-12-09-x.md").unlink()
+        code, out = self.run_cli("verdict", report)
+        self.assertEqual(code, 1)
+        self.assertIn("VERDICT FAIL\n", out)
+        self.assertIn("WARN spec not found: .harness/specs/2026-12-09-x.md; no Evidence line\n", out)
+        self.assertNotIn("EVIDENCE", out)
+        text = Path(report).read_text()
+        self.assertIn("Verdict: **FAIL**", text)
+        self.assertNotIn("Evidence:", text)
+
     def test_verdict_takes_the_last_checks_result_line(self):
         fail, ok = "checks: RESULT FAIL (test 1s)", "checks: RESULT PASS (test 1s)"
         code, out = self.run_cli("verdict", self.verdict_report(gates=fail))

@@ -522,6 +522,13 @@ def harness_home(root: Path) -> Path:
 
 
 def find_spec(root: Path, spec: str) -> Path:
+    path = lookup_spec(root, spec)
+    if not path:
+        die(f"spec not found: {spec}")
+    return path
+
+
+def lookup_spec(root: Path, spec: str) -> Path | None:
     candidates = [Path(spec), Path.cwd() / spec, root / spec,
                   harness_dir(root) / "specs" / Path(spec).name, harness_home(root) / "specs" / Path(spec).name]
     path = next((c for c in candidates if c.is_file()), None)
@@ -534,9 +541,7 @@ def find_spec(root: Path, spec: str) -> Path:
         p for p in specs if ref.search(frontmatter(p.read_text(encoding="utf-8")))]
     if len(matches) > 1:
         die(f"{spec} matches several specs: " + ", ".join(p.name for p in matches))
-    if not matches:
-        die(f"spec not found: {spec}")
-    return matches[0]
+    return matches[0] if matches else None
 
 
 def spec_slug(spec: Path) -> str:
@@ -946,6 +951,7 @@ def cmd_where(args: argparse.Namespace) -> int:
 
 
 SPEC_STATUSES = {"draft", "approved", "in-progress", "verified", "failed", "derived"}
+AC_METHOD = re.compile(r"^\s+- method: *(\S+)", re.M)
 AC_METHODS = {"test", "command", "review", "manual", "proof"}
 AC_SOURCES = {"agent", "user", "default", "doc"}
 AC_CASES = {"positive", "negative", "edge"}
@@ -985,7 +991,7 @@ def spec_problems(path: Path, workspace: Path | None) -> list[str]:
         problems += [f"task T{n} has no [repo] tag" for n, tag in tasks if not tag]
         problems += [f"task T{n}: [{tag}] is not in repos" for n, tag in tasks if tag and tag not in (*repos, "workspace")]
 
-    blocks = re.split(r"^- \[[ xX]\] (?=AC-\d+:)", text.split("## Acceptance criteria", 1)[-1], flags=re.M)[1:]
+    blocks = ac_blocks(text)
     if not blocks:
         problems.append("no acceptance criteria ('- [ ] AC-1: ...')")
     seen: set[str] = set()
@@ -995,7 +1001,7 @@ def spec_problems(path: Path, workspace: Path | None) -> list[str]:
         if ac in seen:
             problems.append(f"{ac} appears twice")
         seen.add(ac)
-        method = re.search(r"^\s+- method: *(\S+)", block, re.M)
+        method = AC_METHOD.search(block)
         if not method or method.group(1) not in AC_METHODS:
             problems.append(f"{ac}: method must be one of {sorted(AC_METHODS)}")
         if not re.search(r"^\s+- how: *\S", block, re.M):
@@ -1016,6 +1022,11 @@ def spec_problems(path: Path, workspace: Path | None) -> list[str]:
         problems.append("no AC with case: negative: add what must fail safely (invalid input, not permitted, "
                         "wrong state, a dependency down), or write 'Negative cases: none — <why>'")
     return problems
+
+
+def ac_blocks(text: str) -> list[str]:
+    """The spec's AC entries, each starting at its id (`AC-1: ...`) and running to the next AC."""
+    return re.split(r"^- \[[ xX]\] (?=AC-\d+:)", text.split("## Acceptance criteria", 1)[-1], flags=re.M)[1:]
 
 
 def optional_step_ids(root: Path, config: dict) -> set[str] | None:
@@ -1077,6 +1088,16 @@ ONLY_BLOCKING = re.compile(r"(\S+) \(--only, blocking\)")
 RESOLVED_STATUSES = {"fixed", "accepted", "false-positive"}
 
 
+def evidence_line(acs: list[tuple[str, str]], spec_text: str) -> str:
+    """Counts of the report's PASS ACs by the kind of evidence their spec method gives."""
+    methods = {b.split(":", 1)[0]: m.group(1) for b in ac_blocks(spec_text)
+               if (m := AC_METHOD.search(b))}
+    kinds = [methods.get(ac, "unknown") for ac, verdict in acs if verdict == "PASS"]
+    executed = sum(k in ("test", "command", "proof") for k in kinds)
+    line = f"{executed} executed (test/command/proof), {kinds.count('review')} judged (review), {kinds.count('manual')} manual"
+    return line + (f", {kinds.count('unknown')} unknown" if "unknown" in kinds else "")
+
+
 def cmd_verdict(args: argparse.Namespace) -> int:
     root = repo_root()
     report = Path(args.report).resolve()
@@ -1130,13 +1151,29 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     incomplete += [f"{ac} is UNVERIFIED" for ac, verdict in acs if verdict == "UNVERIFIED"]
     incomplete += [f"{step} was skipped by --only (blocking)" for step in ONLY_BLOCKING.findall(gates)]
     verdict = "FAIL" if failing else "INCOMPLETE" if incomplete else "PASS"
+    spec = re.search(r"^Spec: `([^`]+)`", text, re.M)
+    spec_path = lookup_spec(root, spec.group(1)) if spec else None
     print(f"VERDICT {verdict}")
     for reason in failing or incomplete:
         print(f"REASON {reason}")
     old = header.group(1)
+    start, end = header.span(1)
+    new_text = text[:start] + verdict + text[end:]
+    # Evidence sits directly below the Verdict line, in the file's line ending; an existing one is replaced,
+    # or removed when the report has no spec. A named spec that cannot be found leaves the line alone.
+    evidence = None
+    if spec_path:
+        evidence = evidence_line(acs, spec_path.read_text(encoding="utf-8"))
+        print(f"EVIDENCE {evidence}")
+    elif spec:
+        print(f"WARN spec not found: {spec.group(1)}; no Evidence line")
+    if spec_path or not spec:
+        new_text = re.sub(r"(^Verdict[^\n]*?)(\r?\n)(?:Evidence: [^\n]*\n)?",
+                          lambda m: f"{m[1]}{m[2]}" + (f"Evidence: {evidence}{m[2]}" if evidence else ""),
+                          new_text, count=1, flags=re.M)
+    if new_text != text:
+        report.write_bytes(new_text.encode("utf-8"))
     if old != verdict:
-        start, end = header.span(1)
-        report.write_bytes((text[:start] + verdict + text[end:]).encode("utf-8"))
         print(f"CHANGED {old} -> {verdict}")
     return 0 if verdict == "PASS" else 1
 
