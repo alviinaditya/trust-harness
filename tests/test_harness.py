@@ -3,6 +3,7 @@
 Run: python3 -m unittest discover -s tests
 """
 
+import json
 import re
 import subprocess
 import sys
@@ -413,6 +414,50 @@ class HarnessTest(unittest.TestCase):
             text = f"# Verify\n\n## Findings (confirmed)\n{body}\n\nDropped as unconfirmed: {dropped}\n\n## Next steps\n1. x\n"
         self.write(f".harness/reports/{name}.md", text)
         return str(self.root / f".harness/reports/{name}.md")
+
+    def test_findings_record_refuses_malformed_finding_lines_and_writes_nothing(self):
+        self.write("src/a.py", "x = 1\n")
+        good = "- [major] practice/P7 src/a.py:1 — bad. Fix: x."
+        for bad in ("1. [major] practice/P7 src/a.py:1 — bad. Fix: x.",
+                    "* [major] practice/P7 src/a.py:1 — bad. Fix: x.",
+                    "- [major] practice/P7 src/a.py:1 bad. Fix: x."):
+            report = self.findings_report("2026-01-01-kb-1-verify", good, bad)
+            before = (Path(report).read_bytes(), self.ledger_bytes())
+            code, out = self.run_cli("findings", "record", report)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn(f"MALFORMED {bad}", out)
+            self.assertEqual((Path(report).read_bytes(), self.ledger_bytes()), before)
+
+    def ledger_bytes(self):
+        path = self.root / ".harness/findings.json"
+        return path.read_bytes() if path.exists() else b""
+
+    def test_findings_record_accepts_non_finding_lines(self):
+        for name, lines in (("2026-01-01-kb-1-verify", ["None.", "Suppressed by the ledger: F-1 accepted (was [major])"]),
+                            ("2026-01-02-audit", ["None."])):
+            code, out = self.run_cli("findings", "record", self.findings_report(name, *lines, dropped=2))
+            self.assertEqual(code, 0, out)
+            self.assertIn("RECORDED 0 finding(s)", out)
+        self.write(".harness/reports/2026-01-03-audit.md",
+                            "## Findings by area\n### src\nNone.\n### lib\nNone.\n\n## Rules to add\n")
+        code, out = self.run_cli("findings", "record", str(self.root / ".harness/reports/2026-01-03-audit.md"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("RECORDED 0 finding(s)", out)
+
+    def test_findings_record_records_an_empty_run_again_but_not_one_with_findings(self):
+        self.write("src/a.py", "x = 1\n")
+        report = self.findings_report("2026-01-01-kb-1-verify")
+        self.assertIn("RECORDED 0 finding(s)", self.run_cli("findings", "record", report)[1])
+        self.assertIn("RECORDED 0 finding(s)", self.run_cli("findings", "record", self.findings_report("2026-01-02-kb-2-verify"))[1])
+        report = self.findings_report("2026-01-01-kb-1-verify", "- [major] practice/P7 src/a.py:1 — bad. Fix: x.")
+        code, out = self.run_cli("findings", "record", report)
+        self.assertIn("NEW F-1", out)
+        runs = json.loads((self.root / ".harness/findings.json").read_text())["runs"]
+        self.assertEqual([(run["report"][:10], run["found"]) for run in runs],
+                         [("2026-01-01", ["F-1"]), ("2026-01-02", [])])
+        before = (Path(report).read_bytes(), self.ledger_bytes())
+        self.assertIn("RECORDED already", self.run_cli("findings", "record", report)[1])
+        self.assertEqual((Path(report).read_bytes(), self.ledger_bytes()), before)
 
     def test_findings_ledger_matches_moved_lines_and_flags_changed_ones(self):
         self.write("src/a.py", "import os\nos.system(cmd)\n")

@@ -1408,6 +1408,7 @@ FINDING_LINE = re.compile(r"^- \[(\w+)\] ([\w-]+/[\w-]+) (\S+?):(\d+)(?:-\d+)? â
 FINDING_TAG = re.compile(r" \[F-\d+ [^\]]*\]$")
 FINDING_STATUSES = {"open", "fixed", "accepted", "false-positive"}
 SEVERITIES = ["blocker", "major", "minor", "nit"]
+SEVERITY_TAG = re.compile(r"\[(?:" + "|".join(SEVERITIES) + r")\]")
 
 
 def ledger_path(root: Path) -> Path:
@@ -1495,13 +1496,22 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
     if not report.is_file():
         die(f"report not found: {args.report}")
     ledger = load_ledger(root)
-    if any(run["report"] == report.name for run in ledger["runs"]):
+    earlier = next((run for run in ledger["runs"] if run["report"] == report.name), None)
+    if earlier and earlier["found"]:
         print(f"RECORDED already: {report.name}")
         return 0
     text = report.read_text(encoding="utf-8")
     match = re.search(r"^## Findings (?:\(confirmed\)|by area)\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     if not match:
         die(f"{report.name}: no '## Findings (confirmed)' or '## Findings by area' section")
+    # A line with a severity tag that is not a finding line would record as nothing and lock the report.
+    malformed = [line for line in match.group(1).splitlines()
+                 if SEVERITY_TAG.search(line) and not FINDING_LINE.match(line.strip())
+                 and not line.startswith("Suppressed by the ledger:")]
+    for line in malformed:
+        print(f"MALFORMED {line.strip()}")
+    if malformed:
+        die(f"{report.name}: {len(malformed)} finding line(s) not in the format '- [severity] rule path:line â€” problem'")
     findings = ledger["findings"]
     # Ids are never reused: reports cite them, and a merged finding's id stays retired.
     next_id = max(ledger.get("next_id", 1), max((int(k[2:]) for k in findings), default=0) + 1)
@@ -1563,8 +1573,11 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
     body = re.sub(r"\n{3,}", "\n\n", "\n".join(kept).strip())
     report.write_text(text[:match.start(1)] + body + "\n\n" + text[match.end(1):].lstrip("\n"), encoding="utf-8")
     ledger["next_id"] = next_id
-    ledger["runs"].append({"report": report.name, "scope": report_scope(report), "date": today,
-                           "model": args.model or "", "state": scope_state(root), "found": found})
+    if earlier:  # recorded as empty, e.g. by a version that dropped lines it could not read: fill that run in
+        earlier.update(found=found, model=args.model or "")
+    else:
+        ledger["runs"].append({"report": report.name, "scope": report_scope(report), "date": today,
+                               "model": args.model or "", "state": scope_state(root), "found": found})
     save_ledger(root, ledger)
     print(f"RECORDED {len(found)} finding(s): {tally['new']} new, {tally['possibly']} possibly seen before, "
           f"{tally['known']} known, {tally['regressed']} regressed, {tally['suppressed']} suppressed (they don't count toward the verdict)")
