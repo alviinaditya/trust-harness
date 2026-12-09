@@ -186,6 +186,94 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("broken", out)
 
+    OPTIONAL = textwrap.dedent("""
+        [[step]]
+        id = "e2e"
+        kind = "command"
+        run = "echo e2e-ran"
+        optional = true
+        paths = ["src/**"]
+
+        [[step]]
+        id = "doctor"
+        kind = "command"
+        run = "echo doctor-ran"
+        optional = true
+        paths = ["docs/**"]
+    """)
+
+    def use_optional_steps(self, spec_steps=None):
+        config = self.root / ".harness/config.toml"
+        config.write_text(config.read_text() + self.OPTIONAL)
+        self.write("src/app.py", "x = 1\n")
+        if spec_steps is not None:
+            self.write(".harness/specs/s.md", f"---\nstatus: approved\nsteps: [{spec_steps}]\n---\n## Acceptance criteria\n- [ ] AC-1: works\n")
+
+    def test_optional_step_is_skipped_unless_chosen(self):
+        self.use_optional_steps()
+        code, out = self.run_cli("scope")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SKIPPED e2e (optional, not chosen)", out)
+        self.assertNotIn("[command] e2e", out)
+        self.assertNotIn("doctor", out)  # its paths match nothing
+        code, out = self.run_cli("checks")
+        self.assertNotIn("e2e", out)
+        self.assertIn("PASS ok", out)
+
+    def test_spec_steps_choose_optional_steps(self):
+        self.use_optional_steps("e2e, doctor")
+        out = self.run_cli("scope", "--spec", "s.md")[1]
+        self.assertIn("[command] e2e", out)
+        self.assertNotIn("SKIPPED", out)
+        self.assertNotIn("doctor", out)  # chosen, but its paths do not match
+        self.assertIn("PASS e2e", self.run_cli("checks", "--spec", "s.md")[1])
+
+    def test_with_flag_chooses_optional_steps(self):
+        self.use_optional_steps()
+        self.assertIn("[command] e2e", self.run_cli("scope", "--with", "e2e")[1])
+        self.assertIn("PASS e2e", self.run_cli("checks", "--with", "e2e")[1])
+
+    def test_only_runs_named_steps_and_scope_names_the_rest(self):
+        self.use_optional_steps()
+        out = self.run_cli("scope", "--only", "e2e")[1]
+        self.assertIn("[command] e2e", out)
+        self.assertIn("SKIPPED ok (--only, blocking)", out)
+        self.assertIn("SKIPPED broken (--only, blocking)", out)
+        self.assertNotIn("SKIPPED e2e", out)
+        self.assertIn("SKIPPED e2e (--only, optional)", self.run_cli("scope", "--only", "ok")[1])
+        code, out = self.run_cli("checks", "--only", "e2e")
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS e2e", out)
+        self.assertNotIn("PASS ok", out)
+
+    def test_unknown_step_ids_and_bad_optional_are_errors(self):
+        self.use_optional_steps("nope")
+        for args in (("scope", "--with", "nope"), ("checks", "--with", "nope"), ("scope", "--only", "nope"),
+                     ("checks", "--only", "ok,nope")):
+            code, out = self.run_cli(*args)
+            self.assertEqual(code, 2, args)
+            self.assertIn("nope", out)
+            self.assertNotIn("PASS", out)
+        self.write(".harness/config.toml", CONFIG + '\n[[step]]\nid = "x"\nkind = "command"\nrun = "true"\noptional = "yes"\n')
+        code, out = self.run_cli("scope")
+        self.assertEqual(code, 2)
+        self.assertIn("step 'x': optional must be true or false", out)
+
+    def test_a_spec_step_id_unknown_to_this_config_is_ignored(self):
+        self.use_optional_steps("nope")
+        code, out = self.run_cli("scope", "--spec", "s.md")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("[command] e2e", out)
+        self.assertIn("SKIPPED e2e (optional, not chosen)", out)
+
+    def test_state_depends_on_the_chosen_steps(self):
+        self.use_optional_steps("")
+        self.write(".harness/specs/with-e2e.md", "---\nstatus: approved\nsteps: [e2e]\n---\n## Acceptance criteria\n- [ ] AC-1: works\n")
+        states = [re.search(r"STATE (\w+)", self.run_cli("scope", "--spec", "s.md", *extra)[1]).group(1)
+                  for extra in ((), ("--with", "e2e"), ("--only", "e2e"), ("--only", "ok"))]
+        self.assertEqual(len(set(states)), 4)
+        self.assertNotEqual(re.search(r"STATE (\w+)", self.run_cli("scope", "--spec", "with-e2e.md")[1]).group(1), states[0])
+
     def test_no_changes_means_nothing_to_check(self):
         code, out = self.run_cli("checks")
         self.assertEqual(code, 0)
@@ -693,6 +781,24 @@ class HarnessTest(unittest.TestCase):
         self.write(".harness/specs/2026-01-01-thing.md", self.SPEC + default)
         self.assertEqual(self.run_cli("spec-check", "thing")[0], 0)
 
+    def test_spec_check_flags_steps_that_are_not_optional(self):
+        config = self.root / ".harness/config.toml"
+        config.write_text(config.read_text() + self.OPTIONAL)
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC.replace("base: main", "base: main\nsteps: [e2e]"))
+        self.assertEqual(self.run_cli("spec-check", "thing")[0], 0)
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC.replace("base: main", "base: main\nsteps: [e2e, ok, ghost]"))
+        code, out = self.run_cli("spec-check", "thing")
+        self.assertEqual(code, 1)
+        self.assertIn("'ok' is not the id of an optional step", out)
+        self.assertIn("'ghost' is not the id of an optional step", out)
+
+    def test_spec_check_flags_steps_when_the_config_has_none(self):
+        self.write(".harness/config.toml", "[checks]\ntail_lines = 5\n")
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC.replace("base: main", "base: main\nsteps: [ghost]"))
+        code, out = self.run_cli("spec-check", "thing")
+        self.assertEqual(code, 1)
+        self.assertIn("'ghost' is not the id of an optional step", out)
+
     def test_a_spec_is_found_by_slug_or_tracker_card(self):
         self.write(".harness/specs/2026-01-01-thing.md", self.SPEC.replace("base: main", "base: main\ntracker_ref: CLO-7"))
         self.write(".harness/specs/2026-01-02-other.md", self.SPEC.replace("base: main", "base: main\ntracker_ref: CLO-17"))
@@ -856,6 +962,42 @@ class WorkspaceTest(unittest.TestCase):
         # From inside the repo, no flag needed.
         _, where = self.run_cli("where", cwd=self.ws / "projects/api")
         self.assertEqual(where.strip(), str(self.ws / ".harness/repos/api"))
+
+    def test_a_workspace_spec_may_name_a_step_only_one_repo_has(self):
+        self.write(self.ws, ".harness/repos/web/config.toml",
+                   '[[step]]\nid = "e2e"\nkind = "command"\nrun = "true"\noptional = true\n')
+        spec = "---\ntitle: X\nstatus: approved\ncreated: 2026-01-01\nbase: main\nsteps: [e2e%s]\n---\n"
+        self.write(self.ws, ".harness/specs/2026-01-01-x.md", spec % "")
+        code, out = self.run_cli("--repo", "api", "scope", "--spec", "x")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("'e2e' is not the id of an optional step", self.run_cli("spec-check", "x")[1])
+        self.assertNotIn("'e2e' is not the id of an optional step", self.run_cli("--repo", "api", "spec-check", "x")[1])
+        self.write(self.ws, ".harness/specs/2026-01-01-x.md", spec % ", ghost")
+        out = self.run_cli("spec-check", "x")[1]
+        self.assertIn("'ghost' is not the id of an optional step", out)
+        self.assertNotIn("'e2e' is not the id of an optional step", out)
+        self.assertIn("'ghost' is not the id of an optional step", self.run_cli("--repo", "api", "spec-check", "x")[1])
+
+    def test_workspace_steps_cannot_be_optional(self):
+        self.write(self.ws, ".harness/workspace.toml",
+                   WORKSPACE + '\n[[step]]\nid = "smoke"\nkind = "command"\nrun = "true"\noptional = true\n')
+        code, out = self.run_cli("checks", "--workspace")
+        self.assertEqual(code, 2, out)
+        self.assertIn("workspace step 'smoke': optional is only for a repo's own steps", out)
+
+    def test_another_repos_invalid_config_does_not_break_a_repo_without_step_ids(self):
+        self.write(self.ws, ".harness/repos/web/config.toml", "[[step\n")
+        code, out = self.run_cli("--repo", "api", "scope")
+        self.assertEqual(code, 0, out)
+
+    def test_with_may_name_a_step_only_another_repo_has(self):
+        self.write(self.ws, ".harness/repos/web/config.toml",
+                   '[[step]]\nid = "e2e"\nkind = "command"\nrun = "true"\noptional = true\n')
+        code, out = self.run_cli("--repo", "api", "scope", "--with", "e2e")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("e2e", out)
+        code, out = self.run_cli("--repo", "api", "scope", "--with", "ghost")
+        self.assertEqual(code, 2, out)
 
     def test_repo_config_inherits_workspace_tables_and_overrides_keys(self):
         repo = self.ws / "projects/api"

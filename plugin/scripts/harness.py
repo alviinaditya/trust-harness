@@ -255,6 +255,8 @@ def validate_steps(steps: list[dict]) -> None:
         unknown = set(step.get("on", DEFAULT_STAGES)) - STAGES
         if unknown:
             die(f"step '{step_id}': unknown stage(s) {sorted(unknown)}")
+        if not isinstance(step.get("optional", False), bool):
+            die(f"step '{step_id}': optional must be true or false")
 
 
 def validate_invariants(config: dict) -> None:
@@ -312,15 +314,68 @@ def step_files(step: dict, files: list[str] | None) -> list[str] | None:
     return [f for f in files if matches(f, step.get("paths", ["**"]))]
 
 
-def applicable_steps(config: dict, files: list[str] | None, stage: str) -> list[tuple[dict, list[str] | None]]:
-    selected = []
+def workspace_steps(workspace: Path) -> list[dict]:
+    """Every step of every workspace repo's own config."""
+    configs = [workspace / ".harness" / "repos" / name / "config.toml" for name in workspace_repos(workspace)]
+    return [step for path in configs if path.exists() for step in read_toml(path).get("step", [])]
+
+
+def known_step_ids(config: dict, ids: list[str], source: str, root: Path) -> set[str]:
+    """`ids` as a set, dying on any that is not a step id of the config.
+
+    In a workspace repo an id only another repo of the workspace has is ignored here, since each repo runs
+    the ids its config has.
+    """
+    known = {step["id"] for step in config.get("step", [])}
+    membership = workspace_of(root) if any(i not in known for i in ids) else None
+    if membership and membership[1]:
+        known |= {step["id"] for step in workspace_steps(membership[0])}
+    unknown = [i for i in ids if i not in known]
+    if unknown:
+        die(f"{source}: unknown step id(s) {', '.join(unknown)}; the config's steps are {', '.join(sorted(known))}")
+    return set(ids)
+
+
+def split_ids(value: str | None) -> list[str]:
+    return [i.strip() for i in (value or "").split(",") if i.strip()]
+
+
+def chosen_steps(config: dict, args: argparse.Namespace, root: Path) -> set[str]:
+    """Step ids the spec's `steps:` and --with choose; optional steps run only when chosen.
+
+    A spec may name steps only another repo has, so its ids this config lacks are ignored (spec-check
+    validates them); an unknown --with id dies.
+    """
+    known = {step["id"] for step in config.get("step", [])}
+    spec_ids = spec_list(find_spec(root, args.spec), "steps") if args.spec else None
+    return {i for i in spec_ids or [] if i in known} | known_step_ids(config, split_ids(args.with_), "--with", root)
+
+
+def only_steps(config: dict, args: argparse.Namespace, root: Path) -> set[str] | None:
+    """Step ids named by --only, or None when every selected step runs."""
+    return known_step_ids(config, split_ids(args.only), "--only", root) if args.only else None
+
+
+def applicable_steps(config: dict, files: list[str] | None, stage: str, chosen: set[str],
+                     only: set[str] | None) -> tuple[list[tuple[dict, list[str] | None]], list[tuple[dict, str]]]:
+    """The steps to run for the stage and files, and the matching steps dropped with the reason."""
+    selected, skipped = [], []
     for step in config.get("step", []):
         if stage not in step.get("on", DEFAULT_STAGES):
             continue
         scoped = step_files(step, files)
-        if scoped is None or scoped:
+        if scoped is not None and not scoped:
+            continue
+        if only is not None:
+            kind = "optional" if step.get("optional") else "blocking" if step.get("blocking", True) else "advisory"
+            reason = None if step["id"] in only else f"--only, {kind}"
+        else:
+            reason = "optional, not chosen" if step.get("optional") and step["id"] not in chosen else None
+        if reason:
+            skipped.append((step, reason))
+        else:
             selected.append((step, scoped))
-    return selected
+    return selected, skipped
 
 
 def resolve_review_source(root: Path, step: dict) -> str:
@@ -381,7 +436,8 @@ def cmd_scope(args: argparse.Namespace) -> int:
     config = load_config(root, args.config)
     files, label = scope_for(args, root, config)
     print(f"SCOPE {label}")
-    state = verify_state(root, args.config, args.spec, label)
+    chosen, only = chosen_steps(config, args, root), only_steps(config, args, root)
+    state = verify_state(root, args.config, args.spec, label, chosen, only)
     print(f"STATE {state}")
     if args.spec:
         report = verified_report(root, find_spec(root, args.spec), state)
@@ -400,7 +456,8 @@ def cmd_scope(args: argparse.Namespace) -> int:
             print(f"NEW MARKDOWN {len(new_docs)} file(s){' not named in the spec' if args.spec else ''} (rubric D2: keep only if asked for)")
             print_list(new_docs)
     print(f"STEPS for stage '{args.on}'")
-    for step, scoped in applicable_steps(config, files, args.on):
+    selected, skipped = applicable_steps(config, files, args.on, chosen, only)
+    for step, scoped in selected:
         if step["kind"] == "review":
             target = resolve_review_source(root, step)
         else:
@@ -409,6 +466,8 @@ def cmd_scope(args: argparse.Namespace) -> int:
         print(f"  [{step['kind']}] {step['id']} ({blocking}): {target}")
         if scoped is not None and step["kind"] != "command":
             print_list(scoped, indent="      ")
+    for step, reason in skipped:
+        print(f"  SKIPPED {step['id']} ({reason})")
     invariants = invariants_for(config, files)
     if invariants:
         steps = {step["id"]: step for step in config.get("step", [])}
@@ -511,9 +570,12 @@ def verified_report(root: Path, spec: Path, state: str) -> Path | None:
     return reports[-1] if recorded == state else None
 
 
-def verify_state(root: Path, config_override: str | None, spec: str | None, scope_label: str) -> str:
-    """What a verify verdict depends on: the code, the diff's base, the harness config, the spec's criteria."""
+def verify_state(root: Path, config_override: str | None, spec: str | None, scope_label: str,
+                 chosen: set[str], only: set[str] | None) -> str:
+    """What a verify verdict depends on: the code, the diff's base, the harness config, the spec's criteria, the chosen steps."""
     digest = hashlib.sha256((code_state(root) + scope_label).encode())
+    if chosen or only is not None:
+        digest.update(f"with={sorted(chosen)} only={sorted(only) if only is not None else None}".encode())
     config_path = Path(config_override) if config_override else harness_dir(root) / "config.toml"
     digest.update(config_path.read_bytes())
     membership = workspace_of(root)
@@ -555,19 +617,18 @@ def workspace_checks(args: argparse.Namespace) -> int:
         die("--workspace: no .harness/workspace.toml at or above this folder")
     config = read_toml(workspace / ".harness" / "workspace.toml")
     validate_steps(config.get("step", []))
+    for step in config.get("step", []):
+        if step.get("optional"):
+            die(f"workspace step '{step['id']}': optional is only for a repo's own steps")
     return run_steps(args, workspace, config, None, "workspace", workspace / ".harness" / "logs", None)
 
 
 def run_steps(args: argparse.Namespace, root: Path, config: dict, files: list[str] | None,
               label: str, log_dir: Path, state: str | None) -> int:
-    only = set(args.only.split(",")) if args.only else None
     tail_lines = config.get("checks", {}).get("tail_lines", 25)
     log_dir.mkdir(parents=True, exist_ok=True)
-    steps = [
-        (step, scoped)
-        for step, scoped in applicable_steps(config, files, args.on)
-        if step["kind"] == "command" and (only is None or step["id"] in only)
-    ]
+    selected, _ = applicable_steps(config, files, args.on, chosen_steps(config, args, root), only_steps(config, args, root))
+    steps = [(step, scoped) for step, scoped in selected if step["kind"] == "command"]
     print(f"SCOPE {label} | stage '{args.on}' | {len(steps)} command step(s)")
     blocking_failures = []
     for step, scoped in steps:
@@ -956,6 +1017,21 @@ def spec_problems(path: Path, workspace: Path | None) -> list[str]:
     return problems
 
 
+def optional_step_ids(root: Path, config: dict) -> set[str] | None:
+    """Ids of the optional steps a spec's `steps:` may name; None when there is no config to check against.
+
+    In a workspace that is the union over the repos' configs.
+    """
+    membership = workspace_of(root)
+    if membership:
+        steps = workspace_steps(membership[0])
+    elif (harness_dir(root) / "config.toml").exists():
+        steps = config.get("step", [])
+    else:
+        return None
+    return {step["id"] for step in steps if step.get("optional")}
+
+
 def cmd_spec_check(args: argparse.Namespace) -> int:
     root = repo_root()
     path = find_spec(root, args.spec)
@@ -968,6 +1044,10 @@ def cmd_spec_check(args: argparse.Namespace) -> int:
     footer = commit_ref(config.get("conventions", {}), path)
     if footer:
         print(f"COMMIT FOOTER {footer}")
+    optional = optional_step_ids(root, config)
+    if optional is not None:
+        problems += [f"steps: '{i}' is not the id of an optional step in the config"
+                     for i in spec_list(path, "steps") or [] if i not in optional]
     report("problems", problems)
     print(f"RESULT {'FAIL' if problems else 'PASS'}")
     return 1 if problems else 0
@@ -1754,14 +1834,17 @@ def main() -> int:
     p = scoped("scope", "changed files and applicable steps")
     p.add_argument("--on", choices=sorted(STAGES), default="verify")
     p.add_argument("--spec", help="spec path; its acceptance criteria join the STATE fingerprint")
+    p.add_argument("--with", dest="with_", help="comma-separated optional step ids to run")
+    p.add_argument("--only", help="comma-separated step ids; every other step is skipped")
     p.set_defaults(func=cmd_scope)
 
     p = scoped("checks", "run command steps")
     p.add_argument("--on", choices=sorted(STAGES), default="verify")
     p.add_argument("--only", help="comma-separated step ids")
+    p.add_argument("--with", dest="with_", help="comma-separated optional step ids to run")
     p.add_argument("--no-cache", action="store_true", help="rerun steps that already passed on this exact code")
     p.add_argument("--workspace", action="store_true", help="run the workspace's cross-repo steps instead")
-    p.add_argument("--spec", help="a feature spec: check the files of its paths instead of the diff")
+    p.add_argument("--spec", help="spec path: its steps: choose optional steps; a feature spec's paths replace the diff")
     p.set_defaults(func=cmd_checks)
 
     p = sub.add_parser("git", help="repository hygiene report")

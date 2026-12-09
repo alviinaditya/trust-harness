@@ -58,6 +58,7 @@ Spec: `.harness/specs/<file>.md` (or "none")
 ## Gates
 <harness checks / git / naming RESULT lines, one per gate, plus failing step names>
 <review steps: applied, or NOT RUN (missing from a reviewer's APPLIED line)>
+<skipped steps: id (reason), or "none">
 
 ## Findings (confirmed)
 <finding lines, most severe first; "None." when empty. `findings record` appends `[F-<n> new|known|regressed]` to each and moves ledger-suppressed ones to a `Suppressed by the ledger:` line>
@@ -76,7 +77,7 @@ Dropped as unconfirmed: <n>
 
 Verdict rules:
 - **FAIL** when a blocking command step failed, an AC is FAIL, or a confirmed finding is at or above config `verify.fail_on`. Findings the ledger suppressed (accepted, false-positive) don't count.
-- **INCOMPLETE** when nothing fails but at least one AC is UNVERIFIED.
+- **INCOMPLETE** when nothing fails but at least one AC is UNVERIFIED, or a verify the user started with `--only` skipped a blocking step that is not optional (a `SKIPPED <id> (--only, blocking)` line; `(--only, advisory)` does not count). A fix round's own `checks --only <ids>` rerun does not trigger it. That cap holds even when everything that ran passed.
 - **PASS** otherwise.
 
 ## Audit report: `.harness/reports/<yyyy-mm-dd>-audit.md`

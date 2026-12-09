@@ -47,8 +47,10 @@ A tick always means "keep". Ask in two steps, so agreeing with the plan takes on
 - More than 16 candidate ACs means the feature is too big. Propose a split into smaller specs instead of asking.
 - If the user drops an AC you consider essential, such as an error path that would lose data, say why in one line, once. The user decides.
 
+When the config has `[[step]]` entries with `optional = true`, ask one more AskUserQuestion with `multiSelect: true` listing them (label the step id, description its `run`, `skill`, or `agent`). Put the steps whose `paths` match the planned change first, with "Recommended" in the description. Unticked steps don't run. With no optional steps, ask nothing.
+
 ## 5. Write and hand off
 
-- Write `.harness/specs/<yyyy-mm-dd>-<slug>.md` with `status: approved` and `base:` set to the current branch. Run `harness.py spec-check <spec>` and fix what it prints until it passes.
+- Write `.harness/specs/<yyyy-mm-dd>-<slug>.md` with `status: approved` and `base:` set to the current branch, plus `steps: [<ticked optional step ids>]` when any were ticked. Run `harness.py spec-check <spec>` and fix what it prints until it passes.
 - If `tracker.kind = "mcp"`, follow `tracker.instructions` for the `plan` event and store the returned id as `tracker_ref`. If the plan started from an existing card, set `tracker_ref` to that card's id instead, create no card, and run the `link` event if the instructions define one. When the spec fixes a failing action of a feature verify (the user came from its report or card), also fire `relate` if the instructions define it. If the tracker fails, say so in one line and carry on.
 - Reply in ≤15 lines: the goal, the tasks (one line each), the chosen ACs (ids and gists), and the spec path. Ask whether to start `/trust-harness:build`.

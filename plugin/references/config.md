@@ -60,6 +60,7 @@ Each `[[step]]` is one verification. Adding a tool to the pipeline means adding 
 | `on` | all | Stages that run it: `build` (after each task), `verify`, `audit`. Default `["verify", "audit"]`. |
 | `paths` | all | Globs; the step runs only when a changed file matches. Default every file. `*` also crosses `/`. |
 | `blocking` | all | `false` turns failures into warnings. Default `true`. |
+| `optional` | all | `true` runs the step only when chosen: by a spec's `steps:` list or `--with <ids>`. Default `false`. |
 | `run` | command | Shell command, run from the repo root. Passes on exit 0. `{files}` expands to the matching changed files (`.` on a full run). |
 | `timeout` | command | Seconds, default 900. |
 | `skill` | review | Name of an installed skill the reviewer loads, e.g. `vercel-react-best-practices`. |
@@ -67,6 +68,8 @@ Each `[[step]]` is one verification. Adding a tool to the pipeline means adding 
 | `focus` | review | One line telling the reviewer what to look for with this skill or guide. |
 | `agent` | agent | Subagent type to start, e.g. a plugin's agent `plugin-name:agent-name`. |
 | `prompt` | agent | Task for that agent. The harness appends the scope (files, base ref) and asks for the finding format. |
+
+An optional step is skipped unless chosen, so slow or situational checks stay out of every change. Say `smoke` runs on every change while `e2e` and `react-doctor` set `optional = true`: a spec with `steps: [e2e]` in its frontmatter runs `e2e` too, and `--with react-doctor` adds one ad hoc. `--only <ids>` runs just those steps. Audit skips optional steps.
 
 Prefer `command` whenever a tool exists. It is the cheapest and most reliable kind. Use `review` for judgment a tool can't make, and `agent` for a specialist with its own instructions.
 

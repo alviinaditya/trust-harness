@@ -1,7 +1,7 @@
 ---
 name: verify
 description: Verify the current change, or with --feature an existing feature, against its spec and the project's quality gates. Runs the registered command steps and hygiene scripts, then independent review subagents, then an acceptance-criterion-by-criterion verdict with evidence. Writes a report to .harness/reports/. Use when the user asks to verify, check, or review work before it is merged, or at the end of /trust-harness:build.
-argument-hint: "[spec path or slug] [--feature <action | area | card id | all>] [--quick] [--force] [--base <ref>]"
+argument-hint: "[spec path or slug] [--feature <action | area | card id | all>] [--quick] [--force] [--base <ref>] [--with <ids>] [--only <ids>]"
 allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" *)
 ---
 
@@ -42,14 +42,15 @@ Verifies a feature that already exists, against criteria the user confirms first
 ## 1. Scope
 
 - Spec: use the argument, else the spec whose `branch:` is the current branch, else the newest spec with status `in-progress` or `verified`. If there is none, verify without ACs and say so in the report.
-- Run `harness.py scope --spec <spec path>` (leave out `--spec` without a spec; pass `--base <ref>` when given). If no files changed, say so and stop.
+- Run `harness.py scope --spec <spec path>` (leave out `--spec` without a spec; pass `--base <ref>`, `--with <ids>`, `--only <ids>` when given). If no files changed, say so and stop.
+- `SKIPPED <id> (reason)` lines name steps that won't run (optional and not chosen, or outside `--only`). List each with its reason in the report's Gates section. Lines for `--only` read `(--only, blocking)` or `(--only, advisory)`: when the user started this verify with `--only`, a `blocking` one caps the verdict at INCOMPLETE. The fix round's own `checks --only <ids>` rerun does not.
 - `STATE` fingerprints what the verdict depends on (code, base, config, criteria). If `scope` prints `VERIFIED <report>`, nothing changed since that report passed: reply with its verdict line, its AC counts as written there, and its path, and stop. Run again only with `--force`.
 - `INVARIANTS` lists the invariants the change touches. Pass the lines to the reviewer.
 - `NEW MARKDOWN` lists markdown files the change adds that the spec doesn't name. Pass them to the reviewer as rubric D2 candidates.
 
 ## 2. Deterministic gates
 
-Run `checks`, `git --spec <spec>`, and `naming` in parallel (one message, three Bash calls). Without `--quick`, start the quality reviewer(s) and `agent` steps from step 3 in that same message: they don't need the gate results, so a slow test suite doesn't hold them up. Keep only their RESULT, FAIL/WARN headings, and failure tails. `checks` skips a step that already passed on exactly this code (`PASS ... (cached ...)`). Pass `--no-cache` only when the user asks for a fresh run or the environment changed (services, env vars).
+Run `checks --spec <spec>` (plus the given `--with`/`--only`), `git --spec <spec>`, and `naming` in parallel (one message, three Bash calls). Without `--quick`, start the quality reviewer(s) and `agent` steps from step 3 in that same message: they don't need the gate results, so a slow test suite doesn't hold them up. Keep only their RESULT, FAIL/WARN headings, and failure tails. `checks` skips a step that already passed on exactly this code (`PASS ... (cached ...)`). Pass `--no-cache` only when the user asks for a fresh run or the environment changed (services, env vars).
 
 With `--quick`, stop here: print the RESULT lines and the verdict the gates alone allow.
 

@@ -10,6 +10,7 @@ created: <yyyy-mm-dd>
 base: <branch or commit the work starts from>
 branch: <work branch, filled by build>
 tracker_ref: <card or issue id, when tracker.kind = "mcp">
+steps: <optional step ids this spec runs: [e2e, ...]; leave out when none>
 repos: <workspace mode only: [repo, ...]; base becomes { repo: ref, ... } — see workspace.md>
 ---
 
