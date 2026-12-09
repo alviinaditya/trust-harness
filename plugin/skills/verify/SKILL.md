@@ -44,7 +44,7 @@ Verifies a feature that already exists, against criteria the user confirms first
 - Spec: use the argument, else the spec whose `branch:` is the current branch, else the newest spec with status `in-progress` or `verified`. If there is none, verify without ACs and say so in the report.
 - Run `harness.py scope --spec <spec path>` (leave out `--spec` without a spec; pass `--base <ref>`, `--with <ids>`, `--only <ids>` when given). If no files changed, say so and stop.
 - `SKIPPED <id> (reason)` lines name steps that won't run (optional and not chosen, or outside `--only`). List each with its reason in the report's Gates section. Lines for `--only` read `(--only, blocking)` or `(--only, advisory)`: when the user started this verify with `--only`, a `blocking` one caps the verdict at INCOMPLETE. The fix round's own `checks --only <ids>` rerun does not.
-- `STATE` fingerprints what the verdict depends on (code, base, config, criteria). If `scope` prints `VERIFIED <report>`, nothing changed since that report passed: reply with its verdict line, its AC counts as written there, and its path, and stop. Run again only with `--force`.
+- `STATE` fingerprints what the verdict depends on (code, base, config, criteria, the plugin itself). If `scope` prints `VERIFIED <report>`, nothing changed since that report passed: reply with its verdict line, its AC counts as written there, and its path, and stop. Run again only with `--force`.
 - `INVARIANTS` lists the invariants the change touches. Pass the lines to the reviewer.
 - `NEW MARKDOWN` lists markdown files the change adds that the spec doesn't name. Pass them to the reviewer as rubric D2 candidates.
 

@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s tests
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1084,6 +1085,43 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("VERIFIED", self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1])
         self.write("src/app.py", "x = 2\n")
         self.assertNotIn("VERIFIED", self.run_cli("scope", "--spec", "2026-01-01-thing.md")[1])
+
+    def test_state_includes_the_plugin_and_ignores_bytecode(self):
+        copy = tempfile.TemporaryDirectory()
+        self.addCleanup(copy.cleanup)
+        plugin = Path(copy.name) / "plugin"
+        shutil.copytree(SCRIPT.parent.parent, plugin, ignore=shutil.ignore_patterns("__pycache__"))
+        script = plugin / "scripts" / "harness.py"
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC)
+        self.write("src/app.py", "x = 1\n")
+
+        def scope():
+            return subprocess.run([sys.executable, str(script), "scope", "--spec", "2026-01-01-thing.md"],
+                                  cwd=self.root, capture_output=True, text=True).stdout
+
+        out = scope()
+        state = re.search(r"STATE (\w+)", out).group(1)
+        self.assertEqual(scope(), out)
+        subprocess.run([sys.executable, "-m", "compileall", "-q", str(plugin)], check=True)
+        self.assertTrue(list(plugin.rglob("*.pyc")))
+        self.assertIn(f"STATE {state}", scope())
+        report = ".harness/reports/2026-01-02-thing-verify.md"
+        self.write(report, f"# Verify\n\nVerdict: **PASS** · State: `{state}`\n")
+        self.assertIn("VERIFIED", scope())
+        (plugin / ".in_use").mkdir()
+        (plugin / ".in_use" / "123").write_text("")
+        (plugin / ".orphaned_at").write_text("1")
+        self.assertIn(f"STATE {state}", scope())
+        manifest = plugin / ".claude-plugin" / "plugin.json"
+        original = manifest.read_text()
+        manifest.write_text(original + "\n")
+        self.assertNotIn(f"STATE {state}", scope())
+        manifest.write_text(original)
+        reference = next((plugin / "references").glob("*.md"))
+        reference.write_text(reference.read_text() + "\nrubric changed\n")
+        changed = scope()
+        self.assertNotIn(f"STATE {state}", changed)
+        self.assertNotIn("VERIFIED", changed)
 
     def test_scope_lists_new_markdown_the_spec_does_not_name(self):
         self.write(".harness/specs/2026-01-01-thing.md", self.SPEC)

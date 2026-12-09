@@ -576,12 +576,27 @@ def verified_report(root: Path, spec: Path, state: str) -> Path | None:
     return reports[-1] if recorded == state else None
 
 
+def plugin_digest() -> bytes:
+    """Hash of every file in the plugin this script runs from (path and bytes), so a plugin change makes a verdict stale.
+    Skips bytecode and dot-entries other than .claude-plugin (Claude Code writes .orphaned_at and .in_use/ into installed plugins)."""
+    plugin = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    for path in sorted(plugin.rglob("*")):
+        parts = path.relative_to(plugin).parts
+        if any(part.startswith(".") and part != ".claude-plugin" for part in parts):
+            continue
+        if path.is_file() and "__pycache__" not in parts and path.suffix != ".pyc":
+            digest.update("/".join(parts).encode() + b"\0" + path.read_bytes())
+    return digest.digest()
+
+
 def verify_state(root: Path, config_override: str | None, spec: str | None, scope_label: str,
                  chosen: set[str], only: set[str] | None) -> str:
-    """What a verify verdict depends on: the code, the diff's base, the harness config, the spec's criteria, the chosen steps."""
+    """What a verify verdict depends on: the code, the diff's base, the harness config, the spec's criteria, the chosen steps, the plugin."""
     digest = hashlib.sha256((code_state(root) + scope_label).encode())
     if chosen or only is not None:
         digest.update(f"with={sorted(chosen)} only={sorted(only) if only is not None else None}".encode())
+    digest.update(plugin_digest())
     config_path = Path(config_override) if config_override else harness_dir(root) / "config.toml"
     digest.update(config_path.read_bytes())
     membership = workspace_of(root)
