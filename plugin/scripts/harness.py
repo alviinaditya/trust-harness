@@ -33,9 +33,11 @@ Needs Python 3.11+ (tomllib) and git. No third-party packages.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
@@ -43,6 +45,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -50,6 +53,7 @@ STEP_KINDS = {"command", "review", "agent"}
 STAGES = {"build", "verify", "audit"}
 DEFAULT_STAGES = ["verify", "audit"]
 MAX_LISTED = 40
+STEP_ID = re.compile(r"[A-Za-z0-9._-]+")
 
 NAMING_STYLES = {
     "kebab-case": r"[a-z0-9]+(-[a-z0-9]+)*",
@@ -82,6 +86,70 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 # ---------------------------------------------------------------- helpers
+
+# Output lines that start like this are the trust protocol: only say_reserved may print one (the trust code and harness's own NEXT lines).
+# Any line that merely looks like one (indented, "NEXT:", "- NEXT", any case) or tells the reader to run something is neutralized too.
+LOOKALIKE = re.compile(r"^[\W\d_]*(untrusted|next|trusted|trust)\b|run yourself", re.I)
+INVISIBLE = ("Mn", "Me", "Cf")
+FINDING_ID = re.compile(r"F-\d+")
+
+
+def escape_controls(text: str, keep_newline: bool = False) -> str:
+    """text with every control, line-breaking or invisible character (categories Mn, Me, Cf) escaped (a newline stays when keep_newline)."""
+    return "".join(c if (c.isprintable() and unicodedata.category(c) not in INVISIBLE) or (keep_newline and c == "\n")
+                   else c.encode("unicode_escape").decode() for c in text)
+
+
+class LineGuard:
+    """Stands in for stdout or stderr: escapes control characters, and prefixes with '> ' every line that
+    starts like a trust line, so no text a repo supplies can forge one. Lines are held until complete."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.held = ""
+
+    def write(self, text: str) -> int:
+        *lines, self.held = (self.held + escape_controls(text, keep_newline=True)).split("\n")
+        for line in lines:
+            self.stream.write(self.safe(line) + "\n")
+        return len(text)
+
+    @staticmethod
+    def safe(line: str) -> str:
+        return "> " + line if LOOKALIKE.search(line) else line
+
+    def say(self, line: str) -> None:
+        self.finish()
+        self.stream.write(escape_controls(line) + "\n")
+
+    def finish(self) -> None:
+        if self.held:
+            self.stream.write(self.safe(self.held) + "\n")
+            self.held = ""
+
+    def flush(self) -> None:
+        self.stream.flush()
+
+    def __getattr__(self, name: str):
+        return getattr(self.stream, name)
+
+
+@contextlib.contextmanager
+def guarded_output():
+    real = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = LineGuard(real[0]), LineGuard(real[1])
+    try:
+        yield
+    finally:
+        sys.stdout.finish()
+        sys.stderr.finish()
+        sys.stdout, sys.stderr = real
+
+
+def say_reserved(line: str) -> None:
+    """Print a reserved line (trust protocol, or a NEXT instruction of harness.py itself): the one way past the guard."""
+    sys.stdout.say(line)
+
 
 def die(message: str) -> None:
     print(f"ERROR: {message}", file=sys.stderr)
@@ -127,7 +195,7 @@ def matches(path: str, patterns: list[str]) -> bool:
 
 def print_list(items: list[str], indent: str = "  ") -> None:
     for item in items[:MAX_LISTED]:
-        print(f"{indent}{item}")
+        print(f"{indent}{one_line(item)}")
     if len(items) > MAX_LISTED:
         print(f"{indent}... +{len(items) - MAX_LISTED} more")
 
@@ -243,6 +311,8 @@ def validate_steps(steps: list[dict]) -> None:
         step_id = step.get("id")
         if not step_id:
             die("every [[step]] needs an id")
+        if not isinstance(step_id, str) or not STEP_ID.fullmatch(step_id):
+            die(f"step id {one_line(str(step_id))!r}: use only a-z, A-Z, 0-9, '.', '_', '-'")
         if step_id in seen:
             die(f"duplicate step id '{step_id}'")
         seen.add(step_id)
@@ -267,6 +337,8 @@ def validate_invariants(config: dict) -> None:
         inv_id = invariant.get("id")
         if not inv_id or not invariant.get("statement"):
             die("every [[invariant]] needs an id and a statement")
+        if not isinstance(inv_id, str) or not STEP_ID.fullmatch(inv_id):
+            die(f"invariant id {one_line(str(inv_id))!r}: use only a-z, A-Z, 0-9, '.', '_', '-'")
         if inv_id in seen:
             die(f"duplicate invariant id '{inv_id}'")
         seen.add(inv_id)
@@ -436,14 +508,14 @@ def cmd_scope(args: argparse.Namespace) -> int:
     root = repo_root()
     config = load_config(root, args.config)
     files, label = scope_for(args, root, config)
-    print(f"SCOPE {label}")
+    print(f"SCOPE {one_line(label)}")
     chosen, only = chosen_steps(config, args, root), only_steps(config, args, root)
     state = verify_state(root, args.config, args.spec, label, chosen, only)
     print(f"STATE {state}")
     if args.spec:
         report = verified_report(root, find_spec(root, args.spec), state)
         if report:
-            print(f"VERIFIED {report} (its last verdict is PASS at this same state; --force reruns)")
+            print(f"VERIFIED {one_line(str(report))} (its last verdict is PASS at this same state; --force reruns)")
     feature = feature_globs(root, args)
     if files is not None:
         print(f"{'FILES' if feature else 'CHANGED'} {len(files)} files")
@@ -464,11 +536,11 @@ def cmd_scope(args: argparse.Namespace) -> int:
         else:
             target = step.get("run") or step.get("agent")
         blocking = "blocking" if step.get("blocking", True) else "advisory"
-        print(f"  [{step['kind']}] {step['id']} ({blocking}): {target}")
+        print(f"  [{step['kind']}] {step['id']} ({blocking}): {one_line(target)}")
         if scoped is not None and step["kind"] != "command":
             print_list(scoped, indent="      ")
     for step, reason in skipped:
-        print(f"  SKIPPED {step['id']} ({reason})")
+        print(f"  SKIPPED {step['id']} ({one_line(reason)})")
     invariants = invariants_for(config, files)
     if invariants:
         steps = {step["id"]: step for step in config.get("step", [])}
@@ -477,7 +549,7 @@ def cmd_scope(args: argparse.Namespace) -> int:
         for invariant in invariants:
             check = invariant.get("check")
             how = f"step {check}" + ("" if steps[check].get("blocking", True) else " (advisory)") if check else "review-only"
-            print(f"  {invariant['id']} {how}: {invariant['statement']}")
+            print(f"  {one_line(invariant['id'])} {how}: {one_line(invariant['statement'])}")
         if unchecked:
             print(f"WARN {len(unchecked)} invariant(s) without a deterministic check: "
                   "reviewers judge them each time; give each a command step (lint rule, architecture test) when one can decide it")
@@ -607,15 +679,35 @@ def verify_state(root: Path, config_override: str | None, spec: str | None, scop
     return digest.hexdigest()[:12]
 
 
-def render_command(step: dict, scoped: list[str] | None) -> str:
-    """Fill the optional {files} placeholder with the step's files, or '.' for all."""
+def substitute(template: str, ready: dict[str, str]) -> str:
+    """One pass over the template, so replacement text is never scanned for placeholders again."""
+    return re.sub(r"\{(\w+)\}", lambda m: ready.get(m[1], m[0]), template)
+
+
+def render_step(step: dict, scoped: list[str] | None) -> tuple[str, list[str]]:
+    """The shell text of a step and its arguments. Files never enter the text: {files} becomes "$@",
+    and the files (or '.' for all) are passed as separate arguments."""
     command = step["run"]
     if "{files}" not in command:
-        return command
-    if scoped is None:
-        return command.replace("{files}", ".")
-    quoted = " ".join("'" + f.replace("'", "'\\''") + "'" for f in scoped)
-    return command.replace("{files}", quoted)
+        return command, []
+    return substitute(command, {"files": '"$@"'}), ["."] if scoped is None else scoped
+
+
+def contained(home: Path, target: Path) -> Path:
+    """target, required to lie inside home, with no symlink on the way and home itself no symlink."""
+    if Path(os.path.abspath(home)).is_symlink():
+        die(f"{home} is a symlink; refusing to use a harness folder that leaves the repo")
+    base = home.resolve()
+    lexical = Path(os.path.abspath(target))
+    rel = next((lexical.relative_to(b) for b in (Path(os.path.abspath(home)), base) if lexical.is_relative_to(b)), None)
+    if rel is None:
+        die(f"{target} is outside {home}")
+    path = base
+    for part in rel.parts:
+        path = path / part
+        if path.is_symlink():
+            die(f"{path} is a symlink; refusing to use a path inside {home} that leaves it")
+    return path
 
 
 def cmd_checks(args: argparse.Namespace) -> int:
@@ -628,7 +720,7 @@ def cmd_checks(args: argparse.Namespace) -> int:
         print(f"SCOPE {label}: no changed files, nothing to check")
         return 0
     state = None if args.no_cache else code_state(root)  # taken before steps write anything
-    return run_steps(args, root, config, files, label, harness_dir(root) / "logs", state)
+    return run_steps(args, root, config, files, label, harness_dir(root) / "logs", state, args.config)
 
 
 def workspace_checks(args: argparse.Namespace) -> int:
@@ -645,33 +737,40 @@ def workspace_checks(args: argparse.Namespace) -> int:
 
 
 def run_steps(args: argparse.Namespace, root: Path, config: dict, files: list[str] | None,
-              label: str, log_dir: Path, state: str | None) -> int:
+              label: str, log_dir: Path, state: str | None, override: str | None = None) -> int:
     tail_lines = config.get("checks", {}).get("tail_lines", 25)
+    home = harness_home(root)
+    log_dir = contained(home, log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     selected, _ = applicable_steps(config, files, args.on, chosen_steps(config, args, root), only_steps(config, args, root))
     steps = [(step, scoped) for step, scoped in selected if step["kind"] == "command"]
     print(f"SCOPE {label} | stage '{args.on}' | {len(steps)} command step(s)")
-    blocking_failures = []
+    plan = []
     for step, scoped in steps:
-        command = render_command(step, scoped)
-        pass_file = log_dir / f"{step['id']}.pass"
-        key = state and hashlib.sha256(f"{state}\n{command}".encode()).hexdigest()
-        if key and pass_file.exists() and pass_file.read_text() == key:
+        command, argv = render_step(step, scoped)
+        pass_file = contained(home, log_dir / f"{step['id']}.pass")
+        log_path = contained(home, log_dir / f"{step['id']}.log")
+        key = state and hashlib.sha256(json.dumps([state, command, argv]).encode()).hexdigest()
+        plan.append((step, command, argv, pass_file, log_path, key,
+                     bool(key and pass_file.exists() and pass_file.read_text() == key)))
+    require_trusted(root, [(step["id"], step["run"]) for step, *_ in plan], override)
+    blocking_failures = []
+    for step, command, argv, pass_file, log_path, key, cached in plan:
+        if cached:
             print(f"PASS {step['id']} (cached: same code and command as the last pass; --no-cache reruns)")
             continue
         pass_file.unlink(missing_ok=True)
         started = time.monotonic()
         try:
             result = subprocess.run(
-                command, shell=True, cwd=root, capture_output=True, text=True,
+                ["sh", "-c", command, "harness", *argv], cwd=root, capture_output=True, text=True,
                 timeout=step.get("timeout", 900),
             )
             output, code = result.stdout + result.stderr, result.returncode
         except subprocess.TimeoutExpired as error:
             output, code = f"{error.stdout or ''}{error.stderr or ''}\nTIMEOUT", -1
         elapsed = time.monotonic() - started
-        log_path = log_dir / f"{step['id']}.log"
-        log_path.write_text(f"$ {command}\n{output}")
+        log_path.write_text(f"$ {command}\n# argv: {json.dumps(argv)}\n{output}")
         shown_log = log_path.relative_to(root) if log_path.is_relative_to(root) else log_path
 
         blocking = step.get("blocking", True)
@@ -726,9 +825,119 @@ def commit_log(root: Path, rev_range: list[str]) -> list[dict]:
     return commits
 
 
-def soft_config(root: Path) -> dict:
-    """The repo's config, or only the workspace's shared tables when it has none (the workspace root)."""
-    return load_config(root, None) if (harness_dir(root) / "config.toml").exists() else workspace_base(root)
+def soft_config(root: Path, override: str | None = None) -> dict:
+    """The config in use: the --config file, the repo's, or only the workspace's shared tables when it has none (the workspace root)."""
+    return load_config(root, override) if override or (harness_dir(root) / "config.toml").exists() else workspace_base(root)
+
+
+# ---------------------------------------------------------------- trust
+
+TRUST_SCRIPT = Path(__file__).resolve().with_name("trust.py")
+
+
+def trust_file(root: Path) -> Path:
+    """Outside every repo: a repo can never ship its own trust.
+
+    An XDG_STATE_HOME that is relative or inside root is ignored for the default, so the store never
+    lands in the repo whose commands it vouches for.
+    """
+    default = Path.home() / ".local" / "state"
+    state = Path(os.environ.get("XDG_STATE_HOME") or default)
+    if not state.is_absolute() or state.resolve().is_relative_to(root.resolve()):
+        state = default
+    return state / "trust-harness" / "trusted.json"
+
+
+def load_trusted(root: Path, strict: bool = False) -> dict:
+    """The store; a missing or corrupt one is empty (trusts nothing), unless strict, which dies on a corrupt one."""
+    path = trust_file(root)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        if strict:
+            die(f"{path} is corrupt: fix or delete it, then trust again")
+        return {}
+    return data
+
+
+def command_hash(command: str) -> str:
+    return hashlib.sha256(command.encode()).hexdigest()
+
+
+def one_line(text: str) -> str:
+    """text with control characters escaped, so a command can never fake an output line."""
+    return escape_controls(text)
+
+
+def root_commands(root: Path, override: str | None = None) -> list[tuple[str, str]]:
+    """(id, command) of every command a harness call keyed to root may run: step commands, proof commands."""
+    config = soft_config(root, override)
+    commands = [(s["id"], s["run"]) for s in config.get("step", []) if s["kind"] == "command"]
+    proof = config.get("proof", {})
+    commands += [(f"proof.{key}", proof[value]) for key, value in (("run", "run"), ("publish", "publish_command"))
+                 if proof.get(value)]
+    if find_workspace(root) == root:
+        steps = read_toml(root / ".harness" / "workspace.toml").get("step", [])
+        validate_steps(steps)
+        commands += [(s["id"], s["run"]) for s in steps if s["kind"] == "command"]
+    return commands
+
+
+def untrusted_commands(root: Path, commands: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    trusted = set(load_trusted(root).get(str(root.resolve()), []))
+    return [(i, c) for i, c in commands if command_hash(c) not in trusted]
+
+
+def trust_command(root: Path, token: str = "", override: str | None = None) -> str:
+    args = [str(TRUST_SCRIPT), str(root.resolve()), *([token] if token else []),
+            *(["--config", os.path.abspath(override)] if override else [])]
+    return " ".join(["python3", *map(shlex.quote, args)])
+
+
+def print_untrusted(untrusted: list[tuple[str, str]]) -> None:
+    for step_id, command in untrusted:
+        say_reserved(f"UNTRUSTED {step_id}: {one_line(command)}")
+
+
+def record_trusted(root: Path, commands: list[tuple[str, str]]) -> None:
+    store = load_trusted(root, strict=True)
+    store[str(root.resolve())] = sorted({command_hash(command) for _, command in commands})
+    path = trust_file(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(store, indent=2) + "\n")
+
+
+def pending_file(root: Path) -> Path:
+    return trust_file(root).with_name("pending.json")
+
+
+def load_pending(root: Path) -> dict:
+    """The reviews awaiting their token, by root; a missing or corrupt file is empty (nothing can be recorded)."""
+    try:
+        data = json.loads(pending_file(root).read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_pending(root: Path, pending: dict) -> None:
+    path = pending_file(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(pending, indent=2) + "\n")
+
+
+def require_trusted(root: Path, commands: list[tuple[str, str]], override: str | None = None) -> None:
+    """Exit 2 before anything runs unless every (id, command) is trusted for root; lists all the root's untrusted ones."""
+    trusted = set(load_trusted(root).get(str(root.resolve()), []))
+    if all(command_hash(c) in trusted for _, c in commands):
+        return
+    print_untrusted(untrusted_commands(root, root_commands(root, override)))
+    say_reserved(f"NEXT run yourself: ! {trust_command(root, override=override)}")
+    sys.exit(2)
 
 
 def spec_field(spec: Path, key: str) -> str:
@@ -744,7 +953,7 @@ def commit_ref(conventions: dict, spec: Path) -> str:
 
 
 def report(title: str, problems: list[str]) -> int:
-    print(f"{'OK  ' if not problems else 'WARN'} {title}: {len(problems)}")
+    print(f"{'OK  ' if not problems else 'WARN'} {one_line(title)}: {len(problems)}")
     print_list(problems, indent="     ")
     return len(problems)
 
@@ -766,7 +975,7 @@ def cmd_git(args: argparse.Namespace) -> int:
         tracked = set(tracked_files(root))
         files = [f for f in changed_files(root, config, base_commit) if f in tracked]
     commits = commit_log(root, rev_range)
-    print(f"GIT {label}: {len(commits)} commit(s)")
+    print(f"GIT {one_line(label)}: {len(commits)} commit(s)")
     problems = 0
 
     pattern = conventions.get("commit_pattern")
@@ -894,7 +1103,7 @@ def cmd_naming(args: argparse.Namespace) -> int:
                 if not part.startswith(".") and not re.fullmatch(NAMING_STYLES[default_style], part):
                     bad_dirs.add("/".join(parts[: depth + 1]) + "/")
 
-    print(f"NAMING {label}: {len(candidates)} file(s) checked")
+    print(f"NAMING {one_line(label)}: {len(candidates)} file(s) checked")
     problems = report("file names breaking the convention", bad_files)
     problems += report("folder names breaking the convention", sorted(bad_dirs))
     print(f"RESULT {'WARN' if problems else 'PASS'}: {problems} naming issue(s)")
@@ -938,17 +1147,17 @@ def cmd_inventory(args: argparse.Namespace) -> int:
         totals[1] += n
 
     print(f"INVENTORY {len(files)} tracked files ({len(text_files)} text, "
-          f"{sum(text_files.values())} lines), ignored: {', '.join(skip)}")
+          f"{sum(text_files.values())} lines), ignored: {one_line(', '.join(skip))}")
     print(f"BY FOLDER (depth {group_depth}): files / lines")
     for name, (count, total) in sorted(by_group.items(), key=lambda item: -item[1][1])[:30]:
-        print(f"  {name}: {count} / {total}")
+        print(f"  {one_line(name)}: {count} / {total}")
 
     extensions = Counter(Path(f).suffix or "(none)" for f in text_files)
-    print("BY EXTENSION: " + ", ".join(f"{ext} {n}" for ext, n in extensions.most_common(12)))
+    print("BY EXTENSION: " + ", ".join(f"{one_line(ext)} {n}" for ext, n in extensions.most_common(12)))
 
     print("LONGEST FILES (lines)")
     for f, n in sorted(text_files.items(), key=lambda item: -item[1])[:15]:
-        print(f"  {n} {f}")
+        print(f"  {n} {one_line(f)}")
 
     churn = Counter(
         f for f in git("log", f"--since={args.since}", "--format=", "--name-only", cwd=root).splitlines()
@@ -956,7 +1165,7 @@ def cmd_inventory(args: argparse.Namespace) -> int:
     )
     print(f"HOTSPOTS (commits touching file since {args.since})")
     for f, n in churn.most_common(15):
-        print(f"  {n} {f}")
+        print(f"  {n} {one_line(f)}")
     return 0
 
 
@@ -1093,7 +1302,7 @@ def cmd_report_path(args: argparse.Namespace) -> int:
     path, n = folder / f"{stem}.md", 2
     while path.exists():
         path, n = folder / f"{stem}-{n}.md", n + 1
-    print(path)
+    print(contained(harness_home(root), path))
     return 0
 
 
@@ -1115,7 +1324,7 @@ def evidence_line(acs: list[tuple[str, str]], spec_text: str) -> str:
 
 def cmd_verdict(args: argparse.Namespace) -> int:
     root = repo_root()
-    report = Path(args.report).resolve()
+    report = contained(harness_home(root), Path(args.report))
     if not report.is_file():
         die(f"report not found: {args.report}")
     text = report.read_bytes().decode("utf-8")
@@ -1200,8 +1409,8 @@ PROOF_TARGETS = {"tracker", "command"}
 INLINE_SUFFIXES = {".txt", ".log", ".json", ".http", ".md", ".har", ".yaml", ".yml"}
 
 
-def proof_settings(root: Path) -> dict:
-    proof = soft_config(root).get("proof", {})
+def proof_settings(root: Path, override: str | None) -> dict:
+    proof = soft_config(root, override).get("proof", {})
     if not proof.get("enabled"):
         die("proof is off: set [proof] enabled = true and run = \"<script> {scenario} {out}\" in the config")
     if not proof.get("run"):
@@ -1216,23 +1425,28 @@ def proof_settings(root: Path) -> dict:
     return proof
 
 
-def run_shell(command: str, cwd: Path, timeout: int) -> tuple[str, int]:
+def run_shell(command: str, env: dict[str, str], cwd: Path, timeout: int) -> tuple[str, int]:
     try:
-        result = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(["sh", "-c", command], env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout)
         return result.stdout + result.stderr, result.returncode
     except subprocess.TimeoutExpired as error:
         partial = b"".join(x if isinstance(x, bytes) else (x or "").encode() for x in (error.stdout, error.stderr))
         return partial.decode(errors="replace") + "\nTIMEOUT", -1
 
 
-def fill(template: str, values: dict[str, str]) -> str:
-    for key, value in values.items():
-        template = template.replace("{" + key + "}", shlex.quote(value))
-    return template
+def bind(template: str, values: dict[str, str]) -> tuple[str, dict[str, str]]:
+    """The shell text and environment of a proof command. Values never enter the text: {name} becomes
+    "$HARNESS_NAME" and the value is passed in the environment."""
+    command = substitute(template, {key: f'"$HARNESS_{key.upper()}"' for key in values})
+    return command, {**os.environ, **{f"HARNESS_{key.upper()}": value for key, value in values.items()}}
 
 
 def proof_folder(root: Path, spec: Path) -> Path:
-    return harness_home(root) / "proof" / spec_slug(spec)
+    slug = spec_slug(spec)
+    if not re.fullmatch(r"[a-z0-9._-]+", slug) or slug in (".", ".."):
+        die(f"spec name {one_line(spec.name)!r}: the proof folder needs a name of a-z, 0-9, '.', '_', '-', not '.' or '..'")
+    home = harness_home(root)
+    return contained(home, home / "proof" / slug)
 
 
 def manifest(folder: Path) -> list[tuple[str, int, str]]:
@@ -1247,17 +1461,18 @@ def print_manifest(rows: list[tuple[str, int, str]]) -> None:
 
 def cmd_proof_run(args: argparse.Namespace) -> int:
     root = repo_root()
-    proof = proof_settings(root)
+    proof = proof_settings(root, args.config)
     spec = find_spec(root, args.spec)
-    if not re.fullmatch(r"[a-z0-9._-]+", args.scenario):
-        die("scenario names use a-z, 0-9, '.', '_', '-'")
-    out = proof_folder(root, spec) / args.scenario
+    if not re.fullmatch(r"[a-z0-9._-]+", args.scenario) or args.scenario in (".", ".."):
+        die("scenario names use a-z, 0-9, '.', '_', '-', and are not '.' or '..'")
+    require_trusted(root, [("proof.run", proof["run"])], args.config)
+    out = contained(harness_home(root), proof_folder(root, spec) / args.scenario)
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     workspace = (workspace_of(root) or (root, None))[0]
-    command = fill(proof["run"], {"scenario": args.scenario, "out": str(out), "workspace": str(workspace)})
+    command, env = bind(proof["run"], {"scenario": args.scenario, "out": str(out), "workspace": str(workspace)})
     started = time.monotonic()
-    output, code = run_shell(command, root, proof.get("timeout", 300))
+    output, code = run_shell(command, env, root, proof.get("timeout", 300))
     (out / "run.log").write_text(f"$ {command}\n{output}")
     rows = manifest(out)
     total_mb = sum(size for _, size, _ in rows) / 1_048_576
@@ -1282,25 +1497,27 @@ def cmd_proof_run(args: argparse.Namespace) -> int:
 
 def cmd_proof_finish(args: argparse.Namespace) -> int:
     root = repo_root()
-    proof = proof_settings(root)
+    proof = proof_settings(root, args.config)
     spec = find_spec(root, args.spec)
     folder = proof_folder(root, spec)
     if not folder.exists():
         print("PROOF none")
         return 0
+    if "command" in proof.get("publish", []):
+        require_trusted(root, [("proof.publish", proof["publish_command"])], args.config)
     print(f"MANIFEST {folder}")
     print_manifest(manifest(folder))
     targets = proof.get("publish", [])
     published = True
     if "tracker" in targets:
         if not args.tracker:
-            print("NEXT fire tracker event `proof` with the manifest above, then rerun with --tracker ok|failed")
+            say_reserved("NEXT fire tracker event `proof` with the manifest above, then rerun with --tracker ok|failed")
             return 2
         print(f"PUBLISH tracker {args.tracker.upper()}")
         published &= args.tracker == "ok"
     if "command" in targets:
-        command = fill(proof["publish_command"], {"dir": str(folder), "spec": str(spec)})
-        output, code = run_shell(command, root, proof.get("timeout", 300))
+        command, env = bind(proof["publish_command"], {"dir": str(folder), "spec": str(spec)})
+        output, code = run_shell(command, env, root, proof.get("timeout", 300))
         print(f"PUBLISH command {'OK' if code == 0 else 'FAILED'} (exit {code})")
         if code != 0:
             print("  | " + tail(output, 10).replace("\n", "\n  | "))
@@ -1535,7 +1752,8 @@ SEVERITY_TAG = re.compile(r"\[(?:" + "|".join(SEVERITIES) + r")\]")
 
 
 def ledger_path(root: Path) -> Path:
-    return harness_home(root) / "findings.json"
+    home = harness_home(root)
+    return contained(home, home / "findings.json")
 
 
 def load_ledger(root: Path) -> dict:
@@ -1543,9 +1761,13 @@ def load_ledger(root: Path) -> dict:
     if not path.exists():
         return {"findings": {}, "runs": []}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        ledger = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as error:
         die(f"{path}: invalid JSON: {error}")
+    for key, entry in ledger.get("findings", {}).items():
+        if not FINDING_ID.fullmatch(key) or not FINDING_ID.fullmatch(str(entry.get("maybe") or "F-0")):
+            die(f"{path}: finding id or maybe value is not F-<n>: {key}")
+    return ledger
 
 
 def save_ledger(root: Path, ledger: dict) -> None:
@@ -1615,7 +1837,7 @@ def classify(entry: dict, exact: bool) -> str:
 
 def cmd_findings_record(args: argparse.Namespace) -> int:
     root = repo_root()
-    report = Path(args.report).resolve()
+    report = contained(harness_home(root), Path(args.report))
     if not report.is_file():
         die(f"report not found: {args.report}")
     ledger = load_ledger(root)
@@ -1714,17 +1936,21 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
     print(f"RECORDED {len(found)} finding(s): {tally['new']} new, {tally['possibly']} possibly seen before, "
           f"{tally['known']} known, {tally['regressed']} regressed, {tally['suppressed']} suppressed (they don't count toward the verdict)")
     if tally["possibly"]:
-        print("NEXT resolve each 'possibly' finding: findings resolve <new id> --same-as <old id>, or --distinct")
+        say_reserved("NEXT resolve each 'possibly' finding: findings resolve <new id> --same-as <old id>, or --distinct")
     return 0
 
 
 def cmd_findings_resolve(args: argparse.Namespace) -> int:
     root = repo_root()
+    if not FINDING_ID.fullmatch(args.id):
+        die(f"{args.id}: not a finding id, F-<n>")
     ledger = load_ledger(root)
     findings = ledger["findings"]
     entry = findings.get(args.id)
     if not entry:
         die(f"unknown finding {args.id}")
+    if args.same_as is not None and not FINDING_ID.fullmatch(args.same_as):
+        die(f"--same-as {args.same_as}: not a finding id, F-<n>")
     if args.distinct:
         entry["maybe"] = ""
         print(f"DISTINCT {args.id} stays a finding of its own")
@@ -1740,7 +1966,7 @@ def cmd_findings_resolve(args: argparse.Namespace) -> int:
             run["found"] = list(dict.fromkeys(args.same_as if k == args.id else k for k in run["found"]))
         print(f"MERGED {args.id} into {args.same_as} ({target['status']})")
         if target["status"] in ("accepted", "false-positive"):
-            print(f"NEXT {args.same_as} is {target['status']}: drop the {args.id} line from the report's findings; it doesn't count")
+            say_reserved(f"NEXT {args.same_as} is {target['status']}: drop the {args.id} line from the report's findings; it doesn't count")
         elif target["status"] == "fixed":
             target["status"], target["fixed_ref"] = "open", ""
             print(f"REGRESSED {args.same_as}: it was fixed and is back")
@@ -2072,10 +2298,11 @@ def main() -> int:
     p.add_argument("report", help="the verify report")
     p.set_defaults(func=cmd_verdict)
 
-    args = parser.parse_args()
-    global REPO_ARG
-    REPO_ARG = args.repo
-    return args.func(args)
+    with guarded_output():
+        args = parser.parse_args()
+        global REPO_ARG
+        REPO_ARG = args.repo
+        return args.func(args)
 
 
 if __name__ == "__main__":
