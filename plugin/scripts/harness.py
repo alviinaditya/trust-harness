@@ -19,6 +19,7 @@ Subcommands:
   proof      run the project's proof script for a scenario (run), then publish and clean up (finish)
   stats      loop health from verify reports: first-pass rate, fix rounds, recurring findings
   findings   ledger of confirmed findings across runs: record a report, set a status, show convergence
+  features   every feature of the feature map with its spec and newest verdict: PASS, FAIL, STALE, NONE, ...
 
 Workspace mode: a folder whose .harness/workspace.toml lists several git repos
 (see references/config.md). --repo picks the repo to act on; each repo's config
@@ -335,9 +336,28 @@ def resolve_review_source(root: Path, step: dict) -> str:
     return f"skill '{name}' not found on disk; load it with the Skill tool"
 
 
+def spec_list(spec: Path, key: str) -> list[str] | None:
+    """An inline frontmatter list, `key: [a, b]`; None when the key is absent."""
+    found = re.search(rf"^{key}:[ \t]*(.*)$", frontmatter(spec.read_text(encoding="utf-8")), re.M)
+    if not found:
+        return None
+    return [v.strip().strip("'\"") for v in found.group(1).strip().strip("[]").split(",") if v.strip().strip("'\"")]
+
+
+def feature_globs(root: Path, args: argparse.Namespace) -> list[str] | None:
+    """The `paths:` of a feature spec (one that verifies existing code), when --spec names one."""
+    spec = getattr(args, "spec", None)
+    return spec_list(find_spec(root, spec), "paths") if spec else None
+
+
 def scope_for(args: argparse.Namespace, root: Path, config: dict) -> tuple[list[str] | None, str]:
     if args.all:
         return None, "whole repository"
+    globs = feature_globs(root, args)
+    if globs:
+        skip = ignored_paths(config)
+        files = sorted(f for f in tracked_files(root) if matches(f, globs) and not matches(f, skip))
+        return files, f"feature files in {', '.join(globs)}"
     base_commit = resolve_base(root, config, args.base)
     label = f"changes since {base_commit[:10]}" if base_commit else "uncommitted changes (base not found)"
     return changed_files(root, config, base_commit), label
@@ -367,12 +387,15 @@ def cmd_scope(args: argparse.Namespace) -> int:
         report = verified_report(root, find_spec(root, args.spec), state)
         if report:
             print(f"VERIFIED {report} (its last verdict is PASS at this same state; --force reruns)")
+    feature = feature_globs(root, args)
     if files is not None:
-        print(f"CHANGED {len(files)} files")
+        print(f"{'FILES' if feature else 'CHANGED'} {len(files)} files")
         print_list(files)
         if not files:
+            if feature:
+                print("WARN the spec's paths match no tracked file: fix `paths:`")
             return 0
-        new_docs = new_markdown(root, config, args, files)
+        new_docs = [] if feature else new_markdown(root, config, args, files)
         if new_docs:
             print(f"NEW MARKDOWN {len(new_docs)} file(s){' not named in the spec' if args.spec else ''} (rubric D2: keep only if asked for)")
             print_list(new_docs)
@@ -464,10 +487,17 @@ REPORT_VERDICT = re.compile(r"^Verdict[^*\n]*\*\*(PASS|FAIL|INCOMPLETE)\*\*", re
 REPORT_STATE = re.compile(r"State: `([^`]+)`")
 
 
+def spec_reports(root: Path, spec: Path) -> list[Path]:
+    """The spec's verify reports, oldest first. Anchored on the name, so slug `lifecycle` never picks up
+    `server-lifecycle`'s reports."""
+    name = re.compile(rf"^\d{{4}}-\d{{2}}-\d{{2}}-{re.escape(spec_slug(spec))}-verify(-\d+)?$")
+    return sorted((r for r in (harness_home(root) / "reports").glob("*-verify*.md") if name.match(r.stem)),
+                  key=lambda r: r.stat().st_mtime)
+
+
 def verified_report(root: Path, spec: Path, state: str) -> Path | None:
     """The spec's newest verify report, when its last verdict is PASS at this exact state."""
-    reports = sorted((harness_home(root) / "reports").glob(f"*-{spec_slug(spec)}-verify*.md"),
-                     key=lambda r: r.stat().st_mtime)
+    reports = spec_reports(root, spec)
     if not reports:
         return None
     text = reports[-1].read_text(encoding="utf-8")
@@ -855,7 +885,8 @@ def cmd_where(args: argparse.Namespace) -> int:
 
 SPEC_STATUSES = {"draft", "approved", "in-progress", "verified", "failed", "derived"}
 AC_METHODS = {"test", "command", "review", "manual", "proof"}
-AC_SOURCES = {"agent", "user", "default"}
+AC_SOURCES = {"agent", "user", "default", "doc"}
+AC_CASES = {"positive", "negative", "edge"}
 
 
 def spec_problems(path: Path, workspace: Path | None) -> list[str]:
@@ -865,21 +896,25 @@ def spec_problems(path: Path, workspace: Path | None) -> list[str]:
     fields = dict(re.findall(r"^([a-z_]+):[ \t]*(.*)$", front.group(1), re.M)) if front else {}
     if not front:
         problems.append("no frontmatter (--- block at the top)")
-    for key in ("title", "status", "created", "base"):
+    # A feature spec verifies code that already exists: no base, approach, or tasks, but the paths it covers.
+    feature = bool(fields.get("feature", "").strip())
+    for key in ("title", "status", "created", "feature" if feature else "base"):
         if front and not fields.get(key, "").strip():
             problems.append(f"frontmatter: '{key}' is missing or empty")
+    if feature and not re.match(r"\[.*\S.*\]$", fields.get("paths", "").strip()):
+        problems.append("frontmatter: a feature spec needs 'paths' as one inline list: paths: [src/a/**, src/b/**]")
     if fields.get("status") and fields["status"].strip() not in SPEC_STATUSES:
         problems.append(f"frontmatter: status '{fields['status'].strip()}' is not one of {sorted(SPEC_STATUSES)}")
 
     sections = {h.strip().lower() for h in re.findall(r"^## (.+)$", text, re.M)}
-    for name in ("goal", "approach", "tasks", "acceptance criteria"):
+    for name in ("goal", "acceptance criteria") if feature else ("goal", "approach", "tasks", "acceptance criteria"):
         if name not in sections:
             problems.append(f"section '## {name.capitalize()}' is missing")
-    if not re.search(r"^Docs: \S", text, re.M):
+    if not feature and not re.search(r"^Docs: \S", text, re.M):
         problems.append("no 'Docs:' line (doc sections to fix in place, or 'none')")
 
     tasks = re.findall(r"^- \[[ xX]\] T(\d+)(?: \[([^\]]+)\])?:", text, re.M)
-    if not tasks:
+    if not tasks and not feature:
         problems.append("no tasks ('- [ ] T1: ...')")
     repos = re.findall(r"[\w.-]+", fields.get("repos", ""))
     if repos:
@@ -892,6 +927,7 @@ def spec_problems(path: Path, workspace: Path | None) -> list[str]:
     if not blocks:
         problems.append("no acceptance criteria ('- [ ] AC-1: ...')")
     seen: set[str] = set()
+    cases: set[str] = set()
     for block in blocks:
         ac = block.split(":", 1)[0]
         if ac in seen:
@@ -907,6 +943,16 @@ def spec_problems(path: Path, workspace: Path | None) -> list[str]:
         source = re.search(r"^\s+- source: *(\S+)", block, re.M)
         if not source or source.group(1) not in AC_SOURCES:
             problems.append(f"{ac}: source must be one of {sorted(AC_SOURCES)}")
+        case = re.search(r"^\s+- case: *(\S+)", block, re.M)
+        if case:
+            cases.add(case.group(1))
+        if (not case or case.group(1) not in AC_CASES) and not (source and source.group(1) == "default"):
+            problems.append(f"{ac}: case must be one of {sorted(AC_CASES)}")
+    if blocks and "positive" not in cases:
+        problems.append("no AC with case: positive (what the user sets out to do, working)")
+    if blocks and "negative" not in cases and not re.search(r"^Negative cases: none — \S", text, re.M):
+        problems.append("no AC with case: negative: add what must fail safely (invalid input, not permitted, "
+                        "wrong state, a dependency down), or write 'Negative cases: none — <why>'")
     return problems
 
 
@@ -1120,6 +1166,156 @@ def cmd_stats(args: argparse.Namespace) -> int:
         print(f"{'WARN' if recurring else 'OK  '} recurring {title} (in 2+ specs): {len(recurring)}")
         for item, keys in recurring[:MAX_LISTED]:
             print(f"     {item}: {len(keys)} specs ({', '.join(keys[-3:])})")
+    return 0
+
+
+# ---------------------------------------------------------------- features
+
+# A feature map lists the product's features as users see them, in two levels: an area, and indented
+# under it the actions a user takes there, each verified on its own:
+#   - catalog: Catalog | docs: kb/admin/catalog.md
+#     - catalog-item: Create and edit an item | docs: kb/admin/catalog.md#item | paths: src/catalog/item/**
+# An area without actions is verified as one feature. `features` joins the map with the feature specs and
+# their newest verify reports, so a campaign shows what is verified, failing, stale (its code changed
+# since the PASS), or not started, and an area is only as good as its worst action.
+FEATURE_LINE = re.compile(r"^- `?([a-z0-9][a-z0-9-]*)`?: (.+)$")
+REPORT_HEAD = re.compile(r"Head: `([0-9a-f]{4,40})`")
+AC_ROW = re.compile(r"^\| *AC-\d+ *\| *(PASS|FAIL|UNVERIFIED)", re.M)
+FEATURE_ORDER = ["FAIL", "STALE", "INCOMPLETE", "SPEC", "DERIVED", "NONE", "PASS"]
+
+
+def feature_map(root: Path, config: dict) -> tuple[Path | None, list[dict]]:
+    rel = config.get("project", {}).get("features")
+    if not rel:
+        return None, []
+    path = next((p for p in (root / rel, harness_home(root).parent / rel) if p.is_file()), None)
+    if not path:
+        die(f"project.features: {rel} not found")
+    entries, area = [], None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        found = FEATURE_LINE.match(line.strip())
+        if not found:
+            continue
+        nested = line[:len(line) - len(line.lstrip())] != ""
+        if nested and not area:
+            die(f"{path.name}: action '{found.group(1)}' is indented but has no area line above it")
+        title, *fields = (part.strip() for part in found.group(2).split(" | "))
+        entry = {"slug": found.group(1), "title": title, "area": area if nested else None}
+        if not nested:
+            area = found.group(1)
+        for field in fields:
+            key, _, value = field.partition(":")
+            entry[key.strip()] = [v.strip() for v in value.split(",") if v.strip()]
+        entries.append(entry)
+    return path, entries
+
+
+def feature_status(root: Path, spec: Path, globs: list[str]) -> tuple[str, str]:
+    status, detail = feature_verdict(root, spec, globs)
+    card = spec_field(spec, "tracker_ref")
+    return status, detail + (f" [card {card}]" if card else "")
+
+
+def feature_verdict(root: Path, spec: Path, globs: list[str]) -> tuple[str, str]:
+    if spec_field(spec, "status") == "derived":
+        return "DERIVED", f"{spec.name}: ACs derived by an audit, not confirmed"
+    reports = spec_reports(root, spec)
+    if not reports:
+        return "SPEC", f"{spec.name}: not verified yet"
+    text = reports[-1].read_text(encoding="utf-8")
+    verdicts, heads = REPORT_VERDICT.findall(text), REPORT_HEAD.findall(text)
+    acs = Counter(AC_ROW.findall(text))
+    detail = f"{reports[-1].name} (AC {acs['PASS']}/{acs['FAIL']}/{acs['UNVERIFIED']} pass/fail/unverified)"
+    verdict = verdicts[-1] if verdicts else "INCOMPLETE"
+    if verdict == "PASS" and heads and globs:
+        changed = subprocess.run(["git", "rev-list", "--count", f"{heads[-1]}..HEAD", "--", *globs],
+                                 cwd=root, capture_output=True, text=True)
+        if changed.returncode != 0:
+            return "STALE", f"{detail}; its Head {heads[-1]} is not in this history"
+        if int(changed.stdout.strip() or 0):
+            return "STALE", f"{detail}; {changed.stdout.strip()} commit(s) touched its paths since"
+    return verdict, detail
+
+
+def cmd_features(args: argparse.Namespace) -> int:
+    root = repo_root()
+    config = load_config(root, args.config)
+    map_path, entries = feature_map(root, config)
+    specs = sorted({p for d in (harness_dir(root), harness_home(root)) for p in (d / "specs").glob("*.md")})
+    feature_specs = [s for s in specs if spec_field(s, "feature") or spec_field(s, "source_doc")]
+
+    def best(candidates: list[Path]) -> Path:
+        """A feature's confirmed spec wins over an audit's derived one; then the newest."""
+        return max(candidates, key=lambda s: (spec_field(s, "status") != "derived", s.stat().st_mtime))
+
+    areas_with_actions = {e["area"] for e in entries if e["area"]}
+    rows: dict[str, tuple[str, str, str]] = {}  # slug -> (status, title, detail)
+    used: set[Path] = set()
+    for entry in entries:
+        docs = entry.get("docs", [])
+        matched = [s for s in feature_specs
+                   if spec_field(s, "feature") == entry["slug"] or spec_field(s, "source_doc") in docs]
+        used.update(matched)
+        if entry["slug"] in areas_with_actions:  # an area's verdict comes from its actions
+            entry["candidates"] = [s.name for s in matched]
+            continue
+        if not matched:
+            rows[entry["slug"]] = ("NONE", entry["title"], "no feature spec")
+            continue
+        spec = best(matched)
+        status, detail = feature_status(root, spec, spec_list(spec, "paths") or entry.get("paths", []))
+        rows[entry["slug"]] = (status, entry["title"], detail)
+    extras: dict[str, list[Path]] = {}
+    for spec in feature_specs:
+        if spec not in used:
+            extras.setdefault(spec_field(spec, "feature") or spec_field(spec, "source_doc"), []).append(spec)
+    extra_rows = []
+    for group in extras.values():
+        spec = best(group)
+        status, detail = feature_status(root, spec, spec_list(spec, "paths") or [])
+        extra_rows.append((status, spec_field(spec, "feature") or spec_slug(spec), spec_field(spec, "title"),
+                           detail + ("; not in the feature map" if entries else "")))
+    if not rows and not extra_rows:
+        print("FEATURES none: set project.features to a feature map, or verify one with /trust-harness:verify --feature")
+        return 0
+
+    rank = FEATURE_ORDER.index
+    counts = Counter([r[0] for r in rows.values()] + [r[0] for r in extra_rows])
+    source = f" in {map_path.relative_to(root) if map_path.is_relative_to(root) else map_path}" if map_path else ""
+    print(f"FEATURES {len(rows) + len(extra_rows)} to verify ({len(areas_with_actions)} area(s) split into actions){source}: "
+          + ", ".join(f"{counts[s]} {s}" for s in FEATURE_ORDER if counts[s]))
+    blocks = []
+    for entry in entries:
+        if entry["area"]:
+            continue
+        if entry["slug"] in rows:
+            if not args.slug or args.slug == entry["slug"]:
+                status, title, detail = rows[entry["slug"]]
+                blocks.append((rank(status), [f"  {status:<10} {entry['slug']}: {title} — {detail}"]))
+            continue
+        actions = [e for e in entries if e["area"] == entry["slug"]]
+        if args.slug and args.slug not in (entry["slug"], *(a["slug"] for a in actions)):
+            continue
+        if args.slug and args.slug != entry["slug"]:
+            actions = [a for a in actions if a["slug"] == args.slug]
+        statuses = [rows[a["slug"]][0] for a in actions]
+        worst = min(statuses, key=rank)
+        tally = Counter(statuses)
+        candidates = f"; candidate ACs in {', '.join(entry['candidates'])}" if entry.get("candidates") else ""
+        lines = [f"  {worst:<10} {entry['slug']}: {entry['title']} — {len(actions)} action(s): "
+                 + ", ".join(f"{tally[s]} {s}" for s in FEATURE_ORDER if tally[s]) + candidates]
+        for action in sorted(actions, key=lambda a: rank(rows[a["slug"]][0])):
+            status, title, detail = rows[action["slug"]]
+            lines.append(f"    {status:<10} {action['slug']}: {title} — {detail}")
+        blocks.append((rank(worst), lines))
+    for status, slug, title, detail in extra_rows:
+        if not args.slug or args.slug == slug:
+            blocks.append((rank(status), [f"  {status:<10} {slug}: {title} — {detail}"]))
+    for _, lines in sorted(blocks, key=lambda b: b[0]):
+        print("\n".join(lines))
+    missing = [slug for slug, row in rows.items() if not next((e for e in entries if e["slug"] == slug), {}).get("paths")]
+    if missing:
+        print(f"WARN {len(missing)} feature(s) without paths in the map: {', '.join(missing[:10])}")
     return 0
 
 
@@ -1565,6 +1761,7 @@ def main() -> int:
     p.add_argument("--only", help="comma-separated step ids")
     p.add_argument("--no-cache", action="store_true", help="rerun steps that already passed on this exact code")
     p.add_argument("--workspace", action="store_true", help="run the workspace's cross-repo steps instead")
+    p.add_argument("--spec", help="a feature spec: check the files of its paths instead of the diff")
     p.set_defaults(func=cmd_checks)
 
     p = sub.add_parser("git", help="repository hygiene report")
@@ -1606,6 +1803,10 @@ def main() -> int:
     q.add_argument("--verdict", choices=["PASS", "FAIL", "INCOMPLETE"], required=True)
     q.add_argument("--tracker", choices=["ok", "failed"], help="outcome of the tracker event `proof`")
     q.set_defaults(func=cmd_proof_finish)
+
+    p = sub.add_parser("features", help="every feature with its spec and newest verdict")
+    p.add_argument("slug", nargs="?", help="one area (with its actions) or one action")
+    p.set_defaults(func=cmd_features)
 
     p = sub.add_parser("findings", help="the ledger of confirmed findings across runs")
     findings_sub = p.add_subparsers(dest="findings_command", required=True)

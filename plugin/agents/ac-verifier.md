@@ -27,6 +27,8 @@ Use the AC's `method`:
 
 If the method given can't decide the AC but another cheap one can, use that and say so. If something blocks you (a missing service, credentials), mark it UNVERIFIED with `blocked: <why>`.
 
+A `negative` AC passes only with evidence of both halves: the failure the user sees, and that nothing changed (no row, no job, no partial state).
+
 FAIL means you have evidence it is not met: a failing test, wrong output, or a code path that misses a case the AC names. Say what is missing.
 
 ## Limits

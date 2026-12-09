@@ -250,7 +250,7 @@ class HarnessTest(unittest.TestCase):
         _, out = self.run_cli("git")
         self.assertNotIn("without the footer", out)
 
-    PROOF_SPEC_AC = "- [ ] AC-2: the page shows the total\n  - method: proof\n  - how: scenario home: the page reads Total 3\n  - source: agent\n"
+    PROOF_SPEC_AC = "- [ ] AC-2: the page shows the total\n  - method: proof\n  - how: scenario home: the page reads Total 3\n  - source: agent\n  - case: positive\n"
 
     def use_proof(self, **settings):
         lines = "".join(f"{k} = {v}\n" for k, v in settings.items())
@@ -451,6 +451,119 @@ class HarnessTest(unittest.TestCase):
         code, out = self.run_cli("checks", "--only", "broken")
         self.assertIn("invariant INV-1 broken;", out)
 
+    FEATURE_SPEC = textwrap.dedent("""\
+        ---
+        title: SSH access
+        status: approved
+        created: 2026-01-01
+        feature: ssh
+        paths: [src/ssh/**, web/ssh/**]
+        ---
+
+        # SSH access
+
+        ## Goal
+        Users change the SSH port safely.
+
+        ## Acceptance criteria
+        - [ ] AC-1: A bad port is rejected and the old port stays.
+          - method: test
+          - how: src/ssh/port.test.py
+          - source: doc
+          - case: negative
+        - [ ] AC-2: A valid port is saved.
+          - method: test
+          - how: src/ssh/port.test.py
+          - source: doc
+          - case: positive
+        """)
+
+    def test_feature_spec_checks_its_own_fields_and_normal_specs_stay_strict(self):
+        self.write(".harness/specs/2026-01-01-feature-ssh.md", self.FEATURE_SPEC)
+        code, out = self.run_cli("spec-check", "feature-ssh")
+        self.assertEqual(code, 0, out)
+        self.write(".harness/specs/2026-01-01-feature-ssh.md",
+                   self.FEATURE_SPEC.replace("paths: [src/ssh/**, web/ssh/**]", "paths:\n  - src/ssh/**"))
+        code, out = self.run_cli("spec-check", "feature-ssh")
+        self.assertIn("a feature spec needs 'paths' as one inline list", out)
+        self.write(".harness/specs/2026-01-01-plain.md", self.FEATURE_SPEC.replace("feature: ssh\n", "base: main\n"))
+        code, out = self.run_cli("spec-check", "plain")
+        self.assertNotEqual(code, 0)
+        self.assertIn("no tasks", out)
+        self.assertIn("section '## Approach' is missing", out)
+
+    def test_feature_spec_scopes_scope_and_checks_to_its_paths(self):
+        self.write("src/ssh/port.py", "x = 1\n")
+        self.write("src/other.py", "y = 1\n")
+        self.write(".harness/specs/2026-01-01-feature-ssh.md", self.FEATURE_SPEC)
+        self.git("add", ".")
+        self.git("commit", "-qm", "feat: ssh")
+        self.write("README.md", "changed on this branch\n")
+        code, out = self.run_cli("scope", "--spec", "feature-ssh")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SCOPE feature files in src/ssh/**, web/ssh/**", out)
+        self.assertIn("FILES 1 files", out)
+        self.assertIn("src/ssh/port.py", out)
+        self.assertNotIn("README.md", out)
+        code, out = self.run_cli("checks", "--spec", "feature-ssh", "--only", "files-arg")
+        self.assertIn("PASS files-arg", out)
+        self.assertIn("got src/ssh/port.py", (self.root / ".harness/logs/files-arg.log").read_text())
+
+    def test_features_lists_every_feature_with_its_newest_verdict(self):
+        config = self.root / ".harness/config.toml"
+        config.write_text(config.read_text().replace("[project]\n", '[project]\nfeatures = "docs/features.md"\n', 1))
+        self.write("docs/features.md", "# Features\n\n"
+                   "- access: Access | docs: kb/access.md\n"
+                   "  - ssh: SSH access | docs: kb/access.md#ssh | paths: src/ssh/**\n"
+                   "  - dns: DNS records | docs: kb/access.md#dns | paths: src/dns/**\n"
+                   "- backup: Backups | docs: kb/backup.md | paths: src/backup/**\n"
+                   "- billing: Billing | docs: kb/billing.md | paths: src/billing/**\n"
+                   "- mail: Mail\n")
+        self.write("src/ssh/port.py", "x = 1\n")
+        self.write("src/dns/zone.py", "x = 1\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "feat: code")
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=self.root,
+                              capture_output=True, text=True).stdout.strip()
+        for slug in ("ssh", "dns", "backup"):
+            self.write(f".harness/specs/2026-01-01-feature-{slug}.md",
+                       self.FEATURE_SPEC.replace("feature: ssh", f"feature: {slug}\ntracker_ref: QA-{slug}")
+                       .replace("src/ssh/**", f"src/{slug}/**"))
+        self.write(".harness/specs/audit-billing.md", "---\ntitle: Billing\nstatus: derived\nsource_doc: kb/billing.md\n---\n")
+        self.write(".harness/specs/audit-access.md", "---\ntitle: Access\nstatus: derived\nsource_doc: kb/access.md\n---\n")
+        self.write(".harness/specs/2026-01-01-feature-other-dns.md",  # its slug ends like dns's: no report mix-up
+                   self.FEATURE_SPEC.replace("feature: ssh", "feature: other-dns"))
+        rows = "| AC-1 | PASS | x |\n| AC-2 | FAIL | y |\n"
+        self.write(".harness/reports/2026-01-02-feature-ssh-verify.md",
+                   f"# Verify\n\nVerdict: **PASS** · Base: `x` · Head: `{head}` · State: `s`\n\n{rows}")
+        self.write(".harness/reports/2026-01-02-feature-dns-verify.md",
+                   f"# Verify\n\nVerdict: **PASS** · Base: `x` · Head: `{head}` · State: `s`\n\n{rows}")
+        self.write(".harness/reports/2026-01-02-x-feature-other-dns-verify.md",  # another spec's report
+                   f"# Verify\n\nVerdict: **FAIL** · Base: `x` · Head: `{head}` · State: `s`\n")
+        self.write("src/dns/zone.py", "x = 2\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "fix: dns")
+        code, out = self.run_cli("features")
+        self.assertEqual(code, 0, out)
+        self.assertIn("FEATURES 6 to verify (1 area(s) split into actions) in docs/features.md: "
+                      "1 STALE, 2 SPEC, 1 DERIVED, 1 NONE, 1 PASS", out)
+        self.assertIn("  STALE      access: Access — 2 action(s): 1 STALE, 1 PASS; candidate ACs in audit-access.md\n"
+                      "    STALE      dns: DNS records", out)
+        self.assertNotIn("DERIVED    audit-access", out)
+        self.assertIn("SPEC       other-dns: SSH access — 2026-01-01-feature-other-dns.md: not verified yet; not in the feature map", out)
+        self.assertIn("    PASS       ssh: SSH access — 2026-01-02-feature-ssh-verify.md (AC 1/1/0", out)
+        self.assertIn("STALE      dns: DNS records", out)
+        self.assertIn("1 commit(s) touched its paths since [card QA-dns]", out)
+        self.assertIn("DERIVED    billing: Billing", out)
+        self.assertIn("NONE       mail: Mail", out)
+        self.assertIn("WARN 1 feature(s) without paths in the map: mail", out)
+        code, out = self.run_cli("features", "ssh")
+        self.assertIn("access: Access — 1 action(s): 1 PASS", out)
+        self.assertNotIn("dns", out.split("\n", 1)[1])
+        self.write("docs/features.md", "  - orphan: No area\n")
+        code, out = self.run_cli("features")
+        self.assertIn("action 'orphan' is indented but has no area line above it", out)
+
     def test_naming_uses_rules_dirs_and_conventional_names(self):
         self.write("src/MyModule.py", "")
         self.write("src/user-card.tsx", "")
@@ -544,6 +657,12 @@ class HarnessTest(unittest.TestCase):
           - method: test
           - how: tests/test_thing.py
           - source: agent
+          - case: positive
+        - [ ] AC-3: bad input is rejected and nothing is saved
+          - method: test
+          - how: tests/test_thing.py
+          - source: agent
+          - case: negative
     """).lstrip()
 
     def test_spec_check_accepts_a_good_spec_and_names_each_problem(self):
@@ -557,6 +676,22 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(code, 1)
         for problem in ("status 'done'", "no 'Docs:' line", "AC-1: method must be", "AC-1: source must be", "AC-1 appears twice"):
             self.assertIn(problem, out)
+
+    def test_spec_check_wants_positive_and_negative_cases(self):
+        only_happy = self.SPEC.split("- [ ] AC-3")[0]
+        self.write(".harness/specs/2026-01-01-thing.md", only_happy)
+        code, out = self.run_cli("spec-check", "thing")
+        self.assertEqual(code, 1)
+        self.assertIn("no AC with case: negative", out)
+        self.write(".harness/specs/2026-01-01-thing.md", only_happy + "\nNegative cases: none — a read-only label\n")
+        self.assertEqual(self.run_cli("spec-check", "thing")[0], 0)
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC.replace("  - case: positive\n", ""))
+        code, out = self.run_cli("spec-check", "thing")
+        self.assertIn("AC-1: case must be one of", out)
+        self.assertIn("no AC with case: positive", out)
+        default = "- [ ] AC-4: All blocking steps pass.\n  - method: command\n  - how: checks\n  - source: default\n"
+        self.write(".harness/specs/2026-01-01-thing.md", self.SPEC + default)
+        self.assertEqual(self.run_cli("spec-check", "thing")[0], 0)
 
     def test_a_spec_is_found_by_slug_or_tracker_card(self):
         self.write(".harness/specs/2026-01-01-thing.md", self.SPEC.replace("base: main", "base: main\ntracker_ref: CLO-7"))

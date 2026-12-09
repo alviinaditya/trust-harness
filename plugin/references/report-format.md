@@ -45,7 +45,7 @@ Evidence is one of:
 ```markdown
 # Verify: <spec title or branch>
 
-Verdict: **PASS | FAIL | INCOMPLETE** · Base: `<ref>` · Head: `<short sha>` · State: `<STATE from scope>` · Date: <yyyy-mm-dd>
+Verdict: **PASS | FAIL | INCOMPLETE** · Base: `<ref, or feature>` · Head: `<short sha>` · State: `<STATE from scope>` · Date: <yyyy-mm-dd>
 Spec: `.harness/specs/<file>.md` (or "none")
 
 ## Read this first

@@ -9,6 +9,7 @@ One file per project, in TOML. `templates/config.toml` is the starting point, an
 | `project.name` | — | Shown in reports. |
 | `project.base_branch` | `"main"` | Verify diffs against the merge-base of HEAD and this branch. |
 | `project.docs` | `[]` | Files with project rules that every reviewer reads (CLAUDE.md, a conventions doc). Keep it short; each file costs tokens per reviewer. |
+| `project.features` | none | Path of the feature map, in two levels: an area line `- <slug>: <title> \| docs: <path>`, and indented under it one line per action, `  - <slug>: <title> \| docs: <path#heading> \| paths: <globs> \| scenario: <proof scenario>` (all but the title optional). An area without actions is one feature. `harness.py features [<slug>]` lists each action with its spec and newest verdict: PASS, FAIL, INCOMPLETE, STALE (code under its paths changed since the PASS), SPEC (not verified yet), DERIVED (ACs not confirmed), NONE; an area shows its worst action. `proof.features` may point at the same file. |
 | `project.ignore` | `[]` | Generated, vendored, or reference paths that every check and review skips. |
 | `conventions.commit_pattern` | none | Regex every non-merge commit subject must match. `git` also flags a subject not followed by a blank line. |
 | `conventions.commit_language` | `"en"` | Language for commit messages and PR text. Harness files stay in English. |
@@ -38,7 +39,7 @@ One file per project, in TOML. `templates/config.toml` is the starting point, an
 | `plan.default_acs` | see template | ACs checked for every spec. Plan keeps those that apply to the change and lists the rest as skipped, with a reason. Phrase them so that applicability is easy to judge. |
 | `proof.enabled` | `false` | Turns on AC method `proof`: the real app runs and saves files that a verifier looks at. Off: plan never offers it. |
 | `proof.run` | — | The project's script. `{scenario}` and `{out}` (an empty folder to write files into) are filled in; `{workspace}` is the workspace root. It starts what it needs, saves screenshots, transcripts, or logs, and exits non-zero when the scenario breaks. Use seed or fake data: proof files may be published. |
-| `proof.features` | — | Path of a feature map (features as users see them, each with its scenario name). Plan picks proof scenarios from it. |
+| `proof.features` | — | Path of a feature map (features as users see them, each with its scenario name). Plan picks proof scenarios from it. Usually the same file as `project.features`, with a `scenario:` field per line. |
 | `proof.timeout` | `300` | Seconds for one scenario, and for the publish command. |
 | `proof.max_mb` | `20` | A scenario saving more fails. |
 | `proof.publish` | `[]` | Where proof goes after verify, besides the local folder: `"tracker"` (tracker event `proof`) and/or `"command"` (`publish_command`, e.g. a script that uploads to the PR or MR). |
@@ -157,11 +158,27 @@ kind = "command"
 run = "pytest -q"
 ```
 
-## Tracker (`tracker.kind = "mcp"`)
+## Tracker
 
-The spec file stays the source of truth for verify. The tracker mirrors it at four events: `plan`, `build-start`, `task-done`, `verify`. Three more are optional: `proof` (verify runs it when `proof.publish` includes `tracker`: attach the proof files to the card if the tracker's tools can, else comment the manifest), `build-gate` (build runs it first; it reads the card and says GO or STOP, for a team that only builds cards someone moved to a ready column) and `link` (plan runs it instead of `plan` when the user starts from an existing card). `instructions` says, in plain English, which MCP tools to call at each event, and the skills follow it. The plugin has no code for any particular tracker: any board or issue tracker with an MCP server works (Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo), and switching trackers means rewriting `instructions`. `/trust-harness:init` can write them for you from the tools of a connected tracker server. The examples below are recipes, not defaults.
+Any board or issue tracker with an MCP server works: Trello, ClickUp, Linear, Jira, GitHub or GitLab issues, Kaneo, or your own. The plugin has no code for any particular tracker. You set `kind = "mcp"` under `[tracker]` and write `instructions`: plain English saying which MCP tools to call at each event, which the skills follow. Switching trackers means rewriting `instructions`, and `/trust-harness:init` can write them for you from the tools of a connected tracker server.
 
-Generic kanban board:
+The spec file stays the source of truth for verify. The tracker mirrors it at these events:
+
+- Always: `plan`, `build-start`, `task-done`, `verify`.
+- `proof`, optional: verify runs it when `proof.publish` includes `tracker`. Attach the proof files to the card if the tracker's tools can, else comment the manifest.
+- `build-gate`, optional: build runs it first; it reads the card and says GO or STOP, for a team that only builds cards someone moved to a ready column.
+- `link`, optional: plan runs it instead of `plan` when the user starts from an existing card.
+
+Feature verify (`verify --feature`) has its own optional events, so a QA board can show every action of the product:
+
+- `feature`: a feature spec was written. Create the action's card under its area and save its id as `tracker_ref`; `link` instead when the user started from a card.
+- `feature-verify`: an action's verdict; without it, `verify` runs.
+- `stale`: `harness.py features` shows a PASS action as STALE, because its code changed since.
+- `relate`: plan wrote a fix spec for a failing action. Relate the new card to the action's card.
+
+The examples below are recipes, not defaults: one in plain words for any kanban board, then Linear, Jira and Kaneo with their servers' real tool names. Tool names change between server versions, so check them against the connected server's tool list.
+
+### Example: any kanban board
 
 ```toml
 [tracker]
@@ -175,6 +192,54 @@ task-done:    tick the matching checklist item on the card.
 verify:       comment the verdict line and report path; move to "Done" on PASS, "Blocked" on FAIL.
 """
 ```
+
+### Example: Linear
+
+Linear's official remote server (`https://mcp.linear.app/mcp`, added as `linear`). Look up the team and the workflow states once with `list_teams` and `list_issue_statuses`, and the repo labels with `list_issue_labels`:
+
+```toml
+[tracker]
+kind = "mcp"
+instructions = """
+Linear MCP server `linear`. Team <team-key>.
+States (from list_issue_statuses): backlog=<name>, todo=<name>, doing=<name>, review=<name>, done=<name>.
+Repo labels: gateway, agent, ...
+plan:         create_issue (team, title = spec title, description = goal + AC list as a checklist,
+              state <backlog>, labels = the spec's repos). Save the issue identifier (e.g. ENG-123)
+              in the spec frontmatter as tracker_ref.
+link:         create_comment on tracker_ref: "Spec: <spec path>" plus the AC list.
+build-gate:   get_issue tracker_ref. GO if its state is <todo> or <doing>; otherwise STOP.
+build-start:  update_issue tracker_ref, state <doing>.
+task-done:    create_comment "[<repo>] T<n> done: <task text>".
+verify:       create_comment with the verdict line and report path;
+              update_issue state <done> on PASS, <review> on INCOMPLETE; leave it on FAIL.
+"""
+```
+
+### Example: Jira
+
+Atlassian's official remote MCP server (added as `atlassian`; Atlassian's setup guide gives the URL). Jira moves an issue through transitions, not by setting a status, so `transitionJiraIssue` needs a transition id; look them up once with `getTransitionsForJiraIssue` on any issue of the project, and the site's cloudId with `getAccessibleAtlassianResources`:
+
+```toml
+[tracker]
+kind = "mcp"
+instructions = """
+Atlassian MCP server `atlassian`. cloudId <cloud-id>, project key <KEY>, issue type Story.
+Transitions (from getTransitionsForJiraIssue): start=<id>, review=<id>, done=<id>.
+Ready statuses: "<ready status>", "<in-progress status>".
+plan:         createJiraIssue (project <KEY>, type Story, summary = spec title,
+              description = goal + AC list, labels = the spec's repos).
+              Save the issue key (e.g. KEY-42) in the spec frontmatter as tracker_ref.
+link:         addCommentToJiraIssue tracker_ref: "Spec: <spec path>" plus the AC list.
+build-gate:   getJiraIssue tracker_ref. GO if its status is one of the ready statuses; otherwise STOP.
+build-start:  transitionJiraIssue tracker_ref with transition <start>.
+task-done:    addCommentToJiraIssue "[<repo>] T<n> done: <task text>".
+verify:       addCommentToJiraIssue with the verdict line and report path;
+              transitionJiraIssue <done> on PASS, <review> on INCOMPLETE; leave it on FAIL.
+"""
+```
+
+### Example: Kaneo
 
 [Kaneo](https://kaneo.app) (MCP server `kaneo`), with one label per repo for a workspace. Look up the ids once with `list_workspaces`, `list_projects`, `list_project_columns`, and `list_workspace_labels`, and write them into the instructions so no event has to search:
 
@@ -196,6 +261,20 @@ verify:       create_task_comment with the verdict line and report path;
               update_task_status <done slug> on PASS, <review slug> on INCOMPLETE; leave it on FAIL.
 proof:        create_task_comment with the proof manifest and folder (or attach the files, if a tool takes uploads).
 """
+```
+
+Lines to add to those instructions for feature verify, with the action cards on a separate QA project and one label per area (an event may create that label the first time an area appears, besides the cards themselves):
+
+```text
+feature:        create_task (projectId <qa-project-id>, title = "<area>: <action title>",
+                description = the spec's goal + the ACs, each with its case, status <todo slug>);
+                attach_label_to_task with the label named after the area (create_label once if missing).
+                Save the task id in the spec frontmatter as tracker_ref.
+feature-verify: create_task_comment with the verdict line, the AC counts, each FAIL AC with its evidence,
+                and the report path; update_task_status <done slug> on PASS, <failing slug> on FAIL,
+                <review slug> on INCOMPLETE (the UNVERIFIED ACs are what a person must check).
+stale:          update_task_status <todo slug>; create_task_comment "Code changed since the PASS: <n> commit(s)".
+relate:         create_task_relation from the fix card to the action's card (type "relates to").
 ```
 
 If a tracker call fails, the skill says so once and carries on with the local spec. The tracker is never a reason to stop work, except `build-gate`: its STOP ends the build before anything changes, and when the gate can't be read (no `tracker_ref`, tool error) build asks the user, with "Don't build" recommended.

@@ -1,7 +1,7 @@
 ---
 name: verify
-description: Verify the current change against its spec and the project's quality gates. Runs the registered command steps and hygiene scripts, then independent review subagents, then an acceptance-criterion-by-criterion verdict with evidence. Writes a report to .harness/reports/. Use when the user asks to verify, check, or review work before it is merged, or at the end of /trust-harness:build.
-argument-hint: "[spec path or slug] [--quick] [--force] [--base <ref>]"
+description: Verify the current change, or with --feature an existing feature, against its spec and the project's quality gates. Runs the registered command steps and hygiene scripts, then independent review subagents, then an acceptance-criterion-by-criterion verdict with evidence. Writes a report to .harness/reports/. Use when the user asks to verify, check, or review work before it is merged, or at the end of /trust-harness:build.
+argument-hint: "[spec path or slug] [--feature <action | area | card id | all>] [--quick] [--force] [--base <ref>]"
 allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" *)
 ---
 
@@ -14,6 +14,30 @@ Two rules shape this skill. The builder never grades its own work: judgment happ
 Harness CLI: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`. Run it exactly as written, without `|`, `grep`, `tail`, or redirects: its output is already short, the failure tails are the evidence, and the permission rule only matches the plain command. In a git worktree, `.harness/` means the folder `harness.py where` prints (the main checkout's).
 
 Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPACE <path>` line rather than `WORKSPACE none`, the repos are separate git repos under one workspace: also follow `${CLAUDE_PLUGIN_ROOT}/references/workspace.md` (its "Per skill" entry for this skill), which says where specs, reports, and configs live and how to pass `--repo`. Formats: `${CLAUDE_PLUGIN_ROOT}/references/report-format.md`. Rubric: `${CLAUDE_PLUGIN_ROOT}/references/rubric.md`.
+
+## 0. Feature mode (`--feature`)
+
+Verifies a feature that already exists, against criteria the user confirms first: the code is not its own yardstick. Skip this section without `--feature`.
+
+1. Run `harness.py features`. With `tracker.kind = "mcp"`, fire the `stale` event (when defined) for each STALE action that has a card. Without a feature map (`project.features`) and with an area or `all`, draft one with one `Explore` subagent, in two levels (format in `references/config.md`):
+   - **Areas**: what a user or admin finds in the menu or the docs (a KB article, a `docs/` page): catalog, SSH access.
+   - **Actions** under each area: one per thing a user does there with its own entry point (a route, an endpoint, a button) and its own outcome: create an item, edit a published version, test deploy. Aim for 3-10 ACs per action; split an action whose errors or permissions differ, or that would need more than 16. Rules that hold across actions (permissions, audit log) become ACs of each action, or an `[[invariant]]` when they hold everywhere.
+   - Each action has `docs:` (the doc section, `path#heading`), `paths:` (globs of its code and tests), and `scenario:` when `[proof]` is on.
+   Show the map, let the user correct it, write `.harness/features.md`, and set `project.features`. With `all`, list the areas by status (FAIL, STALE, NONE, DERIVED first) and ask which to run. Run areas one at a time; an area runs as in step 5.
+2. Before the first feature of a session, run `checks --all`. If a blocking step already fails on the whole repo, ask once: fix it first in its own spec (Recommended), or set it `blocking = false` while the campaign runs. When its tail shows a service is down (connection refused, ECONNREFUSED, a missing database), don't offer that: say which service and ask the user to start it. A feature's verdict says whether the feature works, not whether the repo is clean.
+3. Spec. Reuse the feature's spec when it is `approved`, `verified`, or `failed`: its ACs were confirmed. Otherwise draft one; the ACs of a `derived` spec are candidates.
+   - Read the feature's docs and its card. Read code only to learn what it does where the docs are silent.
+   - ACs state what the docs and the user promise, never just what the code happens to do. Write them as QA and as the user, positive and negative cases from the spec template's list (invalid input, not permitted, wrong state, dependency fails, limits and repeats), whether or not the docs mention them, the `[[invariant]]` entries whose paths the feature touches, and the `plan.default_acs` that apply to code that already exists. Pick methods as plan does; for what a user sees, `proof` when `[proof]` is on.
+   - Where the docs are silent about, or contradict, behavior a user would notice, ask (AskUserQuestion, ≤4 questions): "The code does X. Is that intended?" with the options `Intended`, `Bug` (the user types what it should do), and `Don't know`. Intended becomes an AC with `source: user`; a bug becomes an AC for the intended behavior, which will FAIL with evidence; don't know becomes a `manual` AC.
+   - The user chooses the ACs as in plan step 4 (`${CLAUDE_PLUGIN_ROOT}/skills/plan/SKILL.md`). Write `.harness/specs/<yyyy-mm-dd>-feature-<slug>.md` in the spec template's feature form (one spec per action, with `area:`) and run `spec-check` until it passes. With `tracker.kind = "mcp"`, fire the `feature` event and save the returned id as `tracker_ref`; when the user started from a card (`--feature <card id>`, whose title and description say which action it is), save that id and fire `link` instead.
+4. Verify it with steps 1-6, changed like this: pass `--spec` to `scope` and `checks`, which then cover the feature's files instead of a diff; skip `git` and `naming`; brief the quality reviewer in mode `feature`; write `Base: feature` in the report header; at the end fire tracker event `feature-verify`, or `verify` when the instructions don't define it. End the reply with the `features` summary line. For a FAIL, offer one fix spec per failing behavior through `/trust-harness:plan`.
+5. An area (`--feature <area>`) verifies all its actions in one session, so the fixed costs are paid once. `harness.py features <area>` lists them.
+   - Specs: draft step 3 for every action that needs one, then ask in batches: one AskUserQuestion call holds up to 4 questions, one per action ("Use these N ACs for <action>?", the list in the first option's preview), and the code-behavior questions go in the same calls. Then the "Choose which to keep" follow-ups.
+   - Gates: the step-2 `checks --all` run counts for every action; don't rerun it per action.
+   - Review: one quality reviewer in mode `feature` over the union of the actions' paths (split by action above ~15 files, up to `review.max_parallel`).
+   - ACs: one ac-verifier per action, in parallel when `verify.isolation` is set, otherwise one after another.
+   - Reports: one per action, so each action keeps its own verdict and goes STALE on its own. Put each finding in the report of the first action whose paths hold its file, and run `findings record` per report.
+   - Reply with `harness.py features <area>` and the failing ACs, grouped by action.
 
 ## 1. Scope
 
