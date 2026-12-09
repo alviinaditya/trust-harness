@@ -1,11 +1,80 @@
 # Config for the install smoke test (tests/install_smoke.py); it copies this to .harness/config.toml.
+# It uses most harness features on purpose: see plugin/references/config.md.
 
 [project]
 name = "sample-app"
 base_branch = "main"
+features = "docs/features.md"
+
+[conventions]
+commit_pattern = '^(feat|fix|docs|test|chore): \S'
+branch_pattern = '^(main|(feat|fix|chore)/[a-z0-9-]+)$'
+commit_footers = ["Refs"]
+commit_ref = "Refs: {tracker_ref}"
+
+[naming]
+files = "kebab-case"
+check_dirs = true
+rules = [{ glob = "**/*.py", style = "snake_case" }]
+
+[[step]]
+id = "compile"
+kind = "command"
+run = "python3 -m compileall -qf {files}"
+on = ["build", "verify", "audit"]
+paths = ["**/*.py"]
 
 [[step]]
 id = "test"
 kind = "command"
-run = "python3 -m unittest -q"
+run = "python3 -m unittest -q test_store"
+on = ["verify", "audit"]
+
+[[step]]
+id = "no-raw-io"
+kind = "command"
+run = "grep -rnE 'open\\(|read_text|write_text' --include='*.py' --exclude=store.py notes; test $? -eq 1"
+on = ["build", "verify", "audit"]
+paths = ["notes/**"]
+
+[[step]]
+id = "todo-markers"
+kind = "command"
+run = "grep -rn 'TODO' --include='*.py' notes; test $? -eq 1"
 on = ["verify"]
+paths = ["notes/**"]
+blocking = false
+
+[[step]]
+id = "e2e"
+kind = "command"
+run = "python3 -m unittest -q test_cli"
+on = ["verify"]
+optional = true
+
+[[step]]
+id = "docs-match-code"
+kind = "review"
+guide = "docs/features.md"
+focus = "the CLI does what the feature docs say"
+on = ["verify"]
+
+[[step]]
+id = "security"
+kind = "agent"
+agent = "general-purpose"
+prompt = "Check that note text is never executed or logged, and report only confirmed issues."
+on = ["verify"]
+blocking = false
+
+[[invariant]]
+id = "INV-1"
+statement = "Only notes/store.py reads or writes files; every other module calls it."
+check = "no-raw-io"
+paths = ["notes/**"]
+
+[proof]
+enabled = true
+run = "sh scripts/proof.sh {scenario} {out}"
+features = "docs/features.md"
+keep = "all"

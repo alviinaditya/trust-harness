@@ -226,7 +226,7 @@ A passing proof only means the code matches the spec. Two things keep that meani
   [[step]]
   id = "no-proof-escapes"
   kind = "command"
-  run = '''! grep -rnE "assume|\{:axiom\}|\{:verify false\}|allow-warnings" core/'''
+  run = '''grep -rnE "assume|\{:axiom\}|\{:verify false\}|allow-warnings" core/; test $? -eq 1'''
   paths = ["core/**"]
   ```
 
@@ -286,7 +286,7 @@ plugin/
 tests/test_harness.py                behavior tests for harness.py (throwaway git repos)
 tests/test_frontmatter.py            skill/agent frontmatter parses with the right types
 tests/install_smoke.py               installs the plugin into a temp Claude config dir and runs it on examples/sample-app
-examples/sample-app/                 tiny app with a harness config and spec for the install smoke
+examples/sample-app/                 small notes CLI whose harness config, specs, feature map and proof script exercise most harness features in the install smoke
 ```
 
 ## Development
