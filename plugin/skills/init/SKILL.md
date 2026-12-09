@@ -15,7 +15,7 @@ Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPA
 
 ## 1. Existing config
 
-If `.harness/config.toml` exists, show its steps in one line each and ask what to change: add steps, change conventions, or start over. Edit only what the user picks, then go to step 5.
+If `.harness/config.toml` exists, ask what to change, with its steps in one line each in the question text: add steps, change conventions, or start over. Edit only what the user picks, then go to step 5.
 
 ## 2. Detect, cheaply
 

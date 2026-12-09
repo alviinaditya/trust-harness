@@ -31,7 +31,7 @@ Split the scope into areas from the inventory: module or workspace boundaries fi
 
 If `--with-ac` was given, list the features the docs describe (`project.docs`, plus a docs or kb folder if one exists), at most 10.
 
-Show the plan in ≤8 lines: the areas, the reviewer count, the AC-verifier count, and the review steps. Then ask with AskUserQuestion:
+Ask with AskUserQuestion. The question text holds the plan in ≤8 lines: the areas, the reviewer count, the AC-verifier count, and the review steps:
 - **Run as planned**
 - **Quality only**: drop the AC check
 - **Deterministic only**: stop after step 1 and write the report from the scripts alone

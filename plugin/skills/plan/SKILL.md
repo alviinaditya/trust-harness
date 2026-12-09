@@ -24,7 +24,7 @@ Workspace mode: start by running `harness.py workspace`. If it prints a `WORKSPA
 
 ## 2. Restate
 
-Tell the user the goal in 1-2 sentences, and the smallest change that meets it. If an ambiguity would change the design, ask now (AskUserQuestion, ≤3 questions). Otherwise state your assumption and go on.
+If an ambiguity would change the design, ask now (AskUserQuestion, ≤3 questions), with the goal in 1-2 sentences and the smallest change that meets it in the question text. Otherwise put the goal, the smallest change and any assumption in the first 1-2 lines of step 4's question text, before the AC list, and go on.
 
 ## 3. Draft
 
@@ -40,7 +40,7 @@ Follow the spec template:
 
 A tick always means "keep". Ask in two steps, so agreeing with the plan takes one click:
 
-1. One single-select AskUserQuestion: "Use these N acceptance criteria?" Options: `Use all N (Recommended)`, `Choose which to keep`. Put the whole AC list (`AC-n [case]: text — method`, positives first, then negatives and edges) in the first option's `preview`, so the dialog shows it, and the skipped-defaults line in the question text. The user can type their own ACs through "Other": keep all the listed ones and add those.
+1. One single-select AskUserQuestion: "Use these N acceptance criteria?" When step 2 asked nothing, the question text starts with the goal, smallest change and assumption (1-2 lines). The question text holds the whole AC list, one line per AC (`AC-n [case]: gist — method`, positives first, then negatives and edges), then the skipped-defaults line. Options: `Use all N (Recommended)`, `Choose which to keep`, each with a one-line description. Write the list only in the question text: text written before the dialog is hidden while it is open, and options carry only a label and a one-line description. The user can type their own ACs through "Other": keep all the listed ones and add those.
 2. Only after `Choose which to keep`: AskUserQuestion with `multiSelect: true`, up to 4 ACs per question and up to 4 questions per call. Label each option `AC-n <3-word gist>` and put the full AC and its method in the description. The question text says: "Tick the ACs to keep; unticked ones are dropped. Type your own to add it."
 
 - Rewrite every user-added AC into the same format, give it a method, mark it `source: user`, and number it after the others.
