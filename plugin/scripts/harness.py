@@ -1322,6 +1322,19 @@ def evidence_line(acs: list[tuple[str, str]], spec_text: str) -> str:
     return line + (f", {kinds.count('unknown')} unknown" if "unknown" in kinds else "")
 
 
+def live_finding(findings: dict, merged: dict, tag: str) -> dict:
+    """The live finding a merged id points to, following chains; a loop or a missing target dies."""
+    seen = [tag]
+    while True:
+        target = merged[seen[-1]]["into"]
+        if target in findings:
+            return findings[target]
+        if target in seen or target not in merged:
+            die(f"merged finding {tag} points to {target}, which is "
+                + ("part of an alias loop" if target in seen else "not in the ledger") + f" (chain: {' -> '.join([*seen, target])})")
+        seen.append(target)
+
+
 def cmd_verdict(args: argparse.Namespace) -> int:
     root = repo_root()
     report = contained(harness_home(root), Path(args.report))
@@ -1334,7 +1347,8 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     fail_on = load_config(root, args.config).get("verify", {}).get("fail_on", "major")
     if fail_on not in SEVERITIES:
         die(f"verify.fail_on must be one of {SEVERITIES}, got '{fail_on}'")
-    ledger = load_ledger(root)["findings"]
+    ledger = load_ledger(root)
+    findings, merged = ledger["findings"], ledger.get("merged", {})
     failing, incomplete = [], []
     sections = report_sections(text)
     # Gate results are per key (the repo prefix, "" without one): Gates sets them, then each fix round, oldest
@@ -1365,9 +1379,14 @@ def cmd_verdict(args: argparse.Namespace) -> int:
         if severity not in SEVERITIES:
             die(f"{report.name}: unknown severity '{severity}' in: {line.strip()}")
         ref = FINDING_TAG.search(line.strip())
-        entry = ledger.get(ref.group(1), {}) if ref else {}
-        if (entry.get("status") in RESOLVED_STATUSES and entry["rule"] == found.group(2)
-                and entry["path"] == cited_file(root, found.group(3))[0]):
+        entry = findings.get(ref.group(1), {}) if ref else {}
+        own = entry
+        if ref and ref.group(1) in merged:
+            # A merged finding's line is matched on its own rule and path; its status is the live finding's.
+            own = merged[ref.group(1)]
+            entry = live_finding(findings, merged, ref.group(1))
+        if (entry.get("status") in RESOLVED_STATUSES and own["rule"] == found.group(2)
+                and own["path"] == cited_file(root, found.group(3))[0]):
             continue
         if SEVERITIES.index(severity) <= SEVERITIES.index(fail_on):
             failing.append(f"[{severity}] {found.group(2)} {found.group(3)}:{found.group(4)} is at or above fail_on {fail_on}"
@@ -1767,6 +1786,15 @@ def load_ledger(root: Path) -> dict:
     for key, entry in ledger.get("findings", {}).items():
         if not FINDING_ID.fullmatch(key) or not FINDING_ID.fullmatch(str(entry.get("maybe") or "F-0")):
             die(f"{path}: finding id or maybe value is not F-<n>: {key}")
+    for key, alias in ledger.get("merged", {}).items():
+        if not isinstance(alias, dict):
+            die(f"{path}: merged finding {key} is not an object")
+        if not FINDING_ID.fullmatch(key) or not FINDING_ID.fullmatch(str(alias.get("into"))):
+            die(f"{path}: merged id or into value is not F-<n>: {key}")
+        if key in ledger.get("findings", {}):
+            die(f"{path}: {key} is both a finding and a merged id")
+        if not all(isinstance(alias.get(field), str) for field in ("rule", "path")):
+            die(f"{path}: merged finding {key} needs a string rule and path")
     return ledger
 
 
@@ -1861,7 +1889,7 @@ def cmd_findings_record(args: argparse.Namespace) -> int:
         return 0
     findings = ledger["findings"]
     # Ids are never reused: reports cite them, and a merged finding's id stays retired.
-    next_id = max(ledger.get("next_id", 1), max((int(k[2:]) for k in findings), default=0) + 1)
+    next_id = max(ledger.get("next_id", 1), max((int(k[2:]) for k in (*findings, *ledger.get("merged", {}))), default=0) + 1)
     today = time.strftime("%Y-%m-%d")
     kept, suppressed, found, tally = [], [], [], Counter()
     for line in match.group(1).splitlines():
@@ -1959,14 +1987,14 @@ def cmd_findings_resolve(args: argparse.Namespace) -> int:
         if not target or args.same_as == args.id:
             die(f"--same-as {args.same_as}: not another finding in the ledger")
         del findings[args.id]
+        ledger.setdefault("merged", {})[args.id] = {"into": args.same_as, "rule": entry["rule"], "path": entry["path"]}
         target["last_seen"] = entry["last_seen"]
-        if entry["line_hash"] and entry["line_hash"] != target["line_hash"]:
-            target["aliases"] = sorted({*target.get("aliases", []), entry["line_hash"]})
+        target["aliases"] = sorted({*target.get("aliases", []), entry["line_hash"], *entry.get("aliases", [])} - {"", target["line_hash"]})
         for run in ledger["runs"]:
             run["found"] = list(dict.fromkeys(args.same_as if k == args.id else k for k in run["found"]))
         print(f"MERGED {args.id} into {args.same_as} ({target['status']})")
         if target["status"] in ("accepted", "false-positive"):
-            say_reserved(f"NEXT {args.same_as} is {target['status']}: drop the {args.id} line from the report's findings; it doesn't count")
+            say_reserved(f"NEXT {args.same_as} is {target['status']}: a line merged into it no longer counts, the verdict follows the alias")
         elif target["status"] == "fixed":
             target["status"], target["fixed_ref"] = "open", ""
             print(f"REGRESSED {args.same_as}: it was fixed and is back")

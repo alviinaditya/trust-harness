@@ -1295,6 +1295,117 @@ class HarnessTest(unittest.TestCase):
         other = self.verdict_report(findings=major.replace("P7", "P9").replace("a.py", "c.py") + " [F-1 new]")
         self.assertEqual(self.run_cli("verdict", other)[0], 1)
 
+    def merged_pair(self):
+        """F-1 and F-2 (same rule and file, cited apart) recorded in one report, F-2 merged into F-1."""
+        self.write("src/a.py", "x = 1\ny = 2\n")
+        first = "- [major] practice/P7 src/a.py:1 \u2014 bad. Fix: x."
+        second = "- [major] practice/P7 src/a.py:2 \u2014 bad again. Fix: x."
+        report = self.verdict_report(findings=f"{first}\n{second}")
+        self.run_cli("findings", "record", report)
+        self.run_cli("findings", "resolve", "F-2", "--same-as", "F-1")
+        return report
+
+    def test_verdict_follows_a_merged_finding_to_the_live_one(self):
+        report = self.merged_pair()
+        ledger = json.loads((self.root / ".harness/findings.json").read_text())
+        self.assertEqual(ledger["merged"], {"F-2": {"into": "F-1", "rule": "practice/P7", "path": "src/a.py"}})
+        code, out = self.run_cli("verdict", report)
+        self.assertEqual(code, 1)
+        self.assertIn("(F-2)", out)  # F-1 is open, so the merged line still fails
+        self.run_cli("findings", "set", "F-1", "--status", "fixed", "--ref", "abc123")
+        code, out = self.run_cli("verdict", report)
+        self.assertEqual((code, out.splitlines()[0]), (0, "VERDICT PASS"))
+
+    def test_verdict_matches_a_merged_line_on_its_own_rule_and_path(self):
+        self.write("src/a.py", "x = 1\ny = 2\n")
+        self.write("src/b.py", "z = 3\n")
+        report = self.verdict_report(findings="- [major] practice/P7 src/a.py:1 \u2014 bad. Fix: x.\n"
+                                              "- [major] practice/P9 src/a.py:2 \u2014 other rule. Fix: y.")
+        self.run_cli("findings", "record", report)
+        self.run_cli("findings", "resolve", "F-2", "--same-as", "F-1")
+        self.run_cli("findings", "set", "F-1", "--status", "fixed", "--ref", "abc123")
+        self.assertEqual(self.run_cli("verdict", report), (0, "VERDICT PASS\n"))
+        text = Path(report).read_text()
+        for edit in (("P9", "P8"), ("src/a.py:2", "src/b.py:1")):
+            Path(report).write_text(text.replace(*edit))
+            code, out = self.run_cli("verdict", report)
+            self.assertEqual(code, 1, edit)
+            self.assertIn("(F-2)", out)
+
+    def three_findings(self):
+        """F-1, F-2 and F-3 (same rule and file, cited apart) recorded in one report, none merged."""
+        self.write("src/a.py", "x = 1\ny = 2\nz = 3\n")
+        lines = [f"- [major] practice/P7 src/a.py:{n} \u2014 bad {n}. Fix: x." for n in (1, 2, 3)]
+        self.run_cli("findings", "record", self.verdict_report(findings="\n".join(lines)))
+        return lines
+
+    def test_verdict_follows_chained_merges_and_dies_on_loops_and_dangling_aliases(self):
+        lines = self.three_findings()
+        self.assertIn("MERGED F-3", self.run_cli("findings", "resolve", "F-3", "--same-as", "F-2")[1])
+        self.assertIn("MERGED F-2", self.run_cli("findings", "resolve", "F-2", "--same-as", "F-1")[1])
+        path = self.root / ".harness/findings.json"
+        ledger = json.loads(path.read_text())
+        self.assertEqual({k: v["into"] for k, v in ledger["merged"].items()}, {"F-2": "F-1", "F-3": "F-2"})
+        report = self.verdict_report(findings=lines[2] + " [F-3 new]")
+        self.run_cli("findings", "set", "F-1", "--status", "fixed", "--ref", "abc123")
+        self.assertEqual(self.run_cli("verdict", report), (0, "VERDICT PASS\n"))
+        for into, message in (("F-3", "alias loop"), ("F-9", "not in the ledger")):
+            ledger["merged"]["F-2"]["into"] = into
+            path.write_text(json.dumps(ledger))
+            code, out = self.run_cli("verdict", report)
+            self.assertNotEqual(code, 0)
+            self.assertIn(message, out)
+
+    def test_a_merge_carries_the_merged_findings_own_aliases_along(self):
+        lines = self.three_findings()
+        self.run_cli("findings", "resolve", "F-3", "--distinct")  # recorded near the others, so it starts as "possibly"
+        self.run_cli("findings", "resolve", "F-2", "--same-as", "F-1")
+        self.run_cli("findings", "resolve", "F-1", "--same-as", "F-3")  # F-1 already holds F-2's line
+        out = self.run_cli("findings", "record", self.verdict_report(findings=lines[1]))[1]
+        self.assertIn("KNOWN F-3", out)
+
+    def test_the_ledger_refuses_malformed_merged_entries(self):
+        self.merged_pair()
+        path = self.root / ".harness/findings.json"
+        good = json.loads(path.read_text())
+        cases = (("not an object", {"F-2": "F-1"}), ("string rule and path", {"F-2": {"into": "F-1", "rule": 3, "path": "p"}}),
+                 ("string rule and path", {"F-2": {"into": "F-1", "rule": "r"}}))
+        for message, merged in cases:
+            ledger = json.loads(json.dumps(good))
+            ledger["merged"] = merged
+            path.write_text(json.dumps(ledger))
+            code, out = self.run_cli("findings", "show")
+            self.assertNotEqual(code, 0)
+            self.assertIn(message, out)
+        ledger = json.loads(json.dumps(good))
+        ledger["merged"]["F-1"] = {"into": "F-2", "rule": "r", "path": "p"}
+        path.write_text(json.dumps(ledger))
+        code, out = self.run_cli("findings", "show")
+        self.assertNotEqual(code, 0)
+        self.assertIn("both a finding and a merged id", out)
+
+    def test_the_ledger_refuses_merged_ids_that_are_not_finding_ids(self):
+        self.merged_pair()
+        path = self.root / ".harness/findings.json"
+        good = json.loads(path.read_text())
+        for key, into in (("bad", "F-1"), ("F-2", "nope")):
+            ledger = json.loads(json.dumps(good))
+            ledger["merged"] = {key: {"into": into, "rule": "r", "path": "p"}}
+            path.write_text(json.dumps(ledger))
+            code, out = self.run_cli("findings", "show")
+            self.assertNotEqual(code, 0)
+            self.assertIn("merged id or into value is not F-<n>", out)
+
+    def test_findings_record_never_hands_out_a_merged_id_again(self):
+        self.merged_pair()
+        path = self.root / ".harness/findings.json"
+        ledger = json.loads(path.read_text())
+        ledger.pop("next_id")
+        path.write_text(json.dumps(ledger))
+        self.write("src/c.py", "w = 1\n")
+        report = self.findings_report("2026-01-09-kb-9-verify", "- [minor] tidy/T1 src/c.py:1 \u2014 meh. Fix: y.")
+        self.assertIn("NEW F-3", self.run_cli("findings", "record", report)[1])
+
     def test_verdict_parses_a_crlf_report(self):
         report = self.verdict_report(acs=("PASS",), gates="checks: RESULT FAIL (t 1s)")
         Path(report).write_bytes(Path(report).read_bytes().replace(b"\n", b"\r\n"))
