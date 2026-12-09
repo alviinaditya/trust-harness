@@ -285,6 +285,8 @@ plugin/
   templates/config.toml
 tests/test_harness.py                behavior tests for harness.py (throwaway git repos)
 tests/test_frontmatter.py            skill/agent frontmatter parses with the right types
+tests/install_smoke.py               installs the plugin into a temp Claude config dir and runs it on examples/sample-app
+examples/sample-app/                 tiny app with a harness config and spec for the install smoke
 ```
 
 ## Development
@@ -292,6 +294,7 @@ tests/test_frontmatter.py            skill/agent frontmatter parses with the rig
 ```bash
 python3 -m unittest discover -s tests       # script behavior tests
 claude plugin validate . --strict           # manifest and layout
+python3 tests/install_smoke.py              # installed-plugin smoke (needs the claude CLI)
 ```
 
 All harness files are in English so agents and people read the same text. Conversation with the user follows the user's language, and commit messages follow the project's `conventions.commit_language`.

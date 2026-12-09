@@ -1,0 +1,11 @@
+# Config for the install smoke test (tests/install_smoke.py); it copies this to .harness/config.toml.
+
+[project]
+name = "sample-app"
+base_branch = "main"
+
+[[step]]
+id = "test"
+kind = "command"
+run = "python3 -m unittest -q"
+on = ["verify"]
