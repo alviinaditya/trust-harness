@@ -113,7 +113,9 @@ environment/                     run Claude here
 - `/trust-harness:init` at the root notices the nested repos and offers workspace mode.
 - A feature that crosses repos is **one spec**: `repos: [contracts, gateway, agent]`, tasks tagged `[repo]`, the same branch in every repo, commits per repo, one card on the board labelled with its repos.
 - Verify runs each repo's gates and reviewer in parallel, then the workspace's cross-repo steps (contract drift, an integration test), then one AC verdict across all repos. The report records a state per repo; the "already verified" shortcut applies only when every repo is unchanged.
-- The CLI takes `--repo <name>` for any repo command and `checks --workspace` for the cross-repo steps.
+- The CLI takes `--repo <name>` for any repo command and `checks --workspace` for the cross-repo steps. `findings record` and `verdict` run at the workspace root, without `--repo`.
+- A step can name the workspace root as `{workspace}` (a repo step reading a shared contract: `run = "node {workspace}/dev/check-contract.mjs"`). Such a step is never cached, since it reads outside its repo.
+- A working example: [examples/workspace](examples/workspace) (a Go api and a React web repo, shared conventions, invariants per repo, a contract step), exercised end to end by `tests/workspace_smoke.py`.
 
 Measured on a mock workspace (contracts, a Go gateway, a Go agent): init 129 s; plan of a 3-repo feature 161 s; build of 3 parallel builders, then verify (which caught a real contract violation), then a fix round and verify again, 10 min in total; verify again on unchanged repos 24 s. Details: [plugin/references/workspace.md](plugin/references/workspace.md).
 

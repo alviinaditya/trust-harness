@@ -63,6 +63,7 @@ instructions = """
 
 # Cross-repo checks: run from this folder with `harness.py checks --workspace`.
 # They are never cached: keep slow ones (end-to-end suites) on ["verify"] only.
+# Any step, a repo's too, can name this folder as {workspace}: run = "node {workspace}/dev/check.mjs".
 # [[step]]
 # id = "contracts"
 # kind = "command"
