@@ -6,6 +6,7 @@ import type { MarkdownHeading } from 'astro';
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import Logo from '../components/Logo.astro';
+import SocialMeta from '../components/SocialMeta.astro';
 import { docsNav, type DocPage } from '../lib/docs';
 import '../styles/docs.css';
 
@@ -22,6 +23,7 @@ const next = flat[i + 1];
 const toc = [{ depth: 2, slug: '_top', text: 'Overview' }, ...headings.filter((h) => h.depth === 2 || h.depth === 3)];
 const repo = 'https://github.com/alviinaditya/trust-harness';
 const title = `${page.title} | Trust Harness docs`;
+const description = page.entry.data.description ?? `Trust Harness documentation: ${page.title}.`;
 ---
 
 <!doctype html>
@@ -30,11 +32,11 @@ const title = `${page.title} | Trust Harness docs`;
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<title>{title}</title>
-		<meta name="description" content={`Trust Harness documentation: ${page.title}.`} />
+		<meta name="description" content={description} />
 		<meta name="theme-color" content="#0C0D0F" />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-		<link rel="canonical" href={new URL(page.href, Astro.site)} />
+		<SocialMeta title={title} description={description} path={page.href} />
 		<ClientRouter />
 	</head>
 	<body class="nd">

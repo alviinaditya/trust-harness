@@ -152,9 +152,26 @@ function links(markdown) {
 		.replace(/\]\((?!https?:|#|\/)([^)]+)\)/g, `](${blob}$1)`);
 }
 
+// The page's meta description: its prose paragraphs as plain text, from the first until there are about
+// 100 characters, cut at a word near 155.
+function summary(body) {
+	const prose = body.replace(/^```[\s\S]*?^```$/gm, '').split(/\n\s*\n/).map((p) => p.trim())
+		.filter((p) => p && !/^(#|\||[-*] |\d+\. |>|<)/.test(p));
+	let text = '';
+	for (const p of prose) {
+		text = `${text} ${p.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[`*]/g, '')}`.replace(/\s+/g, ' ').trim();
+		if (text.length >= 100) break;
+	}
+	text = text.replace(/:$/, '.');
+	if (!text) return null;
+	return text.length <= 155 ? text : `${text.slice(0, 154).replace(/\s+\S*$/, '')}…`;
+}
+
 function page({ title, order, source, body }) {
 	const label = labels[title] ? `\n  label: ${JSON.stringify(labels[title])}` : '';
-	const front = ['---', `title: ${JSON.stringify(title)}`, `sidebar:\n  order: ${order}${label}`, `editUrl: ${edit}${source}`, '---', ''];
+	const about = summary(body);
+	const front = ['---', `title: ${JSON.stringify(title)}`, ...(about ? [`description: ${JSON.stringify(about)}`] : []),
+		`sidebar:\n  order: ${order}${label}`, `editUrl: ${edit}${source}`, '---', ''];
 	return front.join('\n') + links(body).trim() + '\n';
 }
 

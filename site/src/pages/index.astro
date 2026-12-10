@@ -5,6 +5,7 @@ import '@fontsource-variable/geist-mono';
 import introBody from '../assets/intro-body.svg?raw';
 import helm from '../assets/helm.svg?raw';
 import SiteNav from '../components/SiteNav.astro';
+import SocialMeta from '../components/SocialMeta.astro';
 import '../styles/landing.css';
 
 const repo = 'https://github.com/alviinaditya/trust-harness';
@@ -142,6 +143,22 @@ const provers = ['Dafny', 'Verus', 'Kani', 'Frama-C', 'SPARK', 'Lean', 'TLA+'];
 const caps = ['plan: 6 criteria approved', 'build: 2 builders in parallel', 'verify: AC-3 FAIL, to a fresh builder', 'build: fix for AC-3', 'verify: every criterion holds'];
 const arrow = '<svg class="arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6l-6 6"/></svg>';
 const plus = '<path d="M5.5 0v11M0 5.5h11" stroke="currentColor"/>';
+const title = 'Trust Harness: trust the code your agent wrote';
+const description = 'A Claude Code plugin: plan with acceptance criteria you approve, verify with scripts and reviewers that never saw the build.';
+// Search engines read this as the plugin's software card.
+const structured = {
+	'@context': 'https://schema.org',
+	'@type': 'SoftwareApplication',
+	name: 'Trust Harness',
+	description,
+	url: 'https://th.owsem.id/',
+	image: 'https://th.owsem.id/og-image.png',
+	applicationCategory: 'DeveloperApplication',
+	operatingSystem: 'Linux, macOS, Windows',
+	license: 'https://opensource.org/licenses/MIT',
+	codeRepository: 'https://github.com/alviinaditya/trust-harness',
+	offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+};
 const chev = '<path d="M1.5 1l4 3.5l-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>';
 ---
 
@@ -150,8 +167,10 @@ const chev = '<path d="M1.5 1l4 3.5l-4 3.5" fill="none" stroke="currentColor" st
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>Trust Harness: trust the code your agent wrote</title>
-		<meta name="description" content="A Claude Code plugin: plan with acceptance criteria you approve, verify with scripts and reviewers that never saw the build." />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		<SocialMeta title={title} description={description} path="/" />
+		<script type="application/ld+json" is:inline set:html={JSON.stringify(structured)} />
 		<meta name="theme-color" content="#0C0D0F" />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />

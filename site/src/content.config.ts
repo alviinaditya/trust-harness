@@ -8,6 +8,7 @@ export const collections = {
 		loader: glob({ pattern: '**/*.md', base: './src/content/docs' }),
 		schema: z.object({
 			title: z.string(),
+			description: z.string().optional(),
 			sidebar: z.object({ order: z.number(), label: z.string().optional() }),
 			editUrl: z.string().url(),
 		}),
