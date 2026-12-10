@@ -287,6 +287,8 @@ tests/test_harness.py                behavior tests for harness.py (throwaway gi
 tests/test_frontmatter.py            skill/agent frontmatter parses with the right types
 tests/install_smoke.py               installs the plugin into a temp Claude config dir and runs it on examples/sample-app
 examples/sample-app/                 small notes CLI whose harness config, specs, feature map and proof script exercise most harness features in the install smoke
+tests/workspace_smoke.py             installs the plugin into a temp Claude config dir and runs it on a workspace built from examples/workspace
+examples/workspace/                  environment repo with a Go api and a React web repo, their configs, a contract step and a cross-repo spec for the workspace smoke
 ```
 
 ## Development
@@ -295,6 +297,7 @@ examples/sample-app/                 small notes CLI whose harness config, specs
 python3 -m unittest discover -s tests       # script behavior tests
 claude plugin validate . --strict           # manifest and layout
 python3 tests/install_smoke.py              # installed-plugin smoke (needs the claude CLI)
+python3 tests/workspace_smoke.py            # workspace-mode smoke (needs claude, git, go, node, npm and network for npm ci)
 ```
 
 All harness files are in English so agents and people read the same text. Conversation with the user follows the user's language, and commit messages follow the project's `conventions.commit_language`.

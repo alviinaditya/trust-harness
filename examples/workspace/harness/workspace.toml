@@ -1,0 +1,30 @@
+# Workspace config of the example: tests/workspace_smoke.py copies it to .harness/workspace.toml.
+# Repo configs inherit every table below except [workspace] and [[step]]; plugin/references/workspace.md.
+
+[workspace]
+name = "notes"
+repos = ["projects/*"]
+
+[conventions]
+commit_pattern = '^(feat|fix|docs|test|chore)(\([a-z0-9-]+\))?: \S'
+branch_pattern = '^(main|(feat|fix|chore)/[a-z0-9-]+)$'
+commit_footers = ["Refs"]
+commit_ref = "Refs: {tracker_ref}"
+
+[models]
+builder = "sonnet"
+reviewer = "opus"
+verifier = "opus"
+
+[plan]
+default_acs = [
+  "All blocking verification steps pass in every repo the change touches.",
+  "New or changed behavior is covered by tests that assert observable results.",
+  "A change to the API starts in contracts/notes.json and keeps api and web compatible.",
+]
+
+[[step]]
+id = "contract"
+kind = "command"
+run = "node dev/check-contract.mjs"
+on = ["build", "verify"]

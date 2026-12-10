@@ -1,0 +1,42 @@
+[project]
+name = "notes-web"
+
+# Overrides the workspace's branch_pattern: design work may also use ui/<name>.
+[conventions]
+branch_pattern = '^(main|(feat|fix|chore|ui)/[a-z0-9-]+)$'
+
+[naming]
+files = "kebab-case"
+rules = [{ glob = "src/components/**", style = "PascalCase" }]
+
+[[step]]
+id = "typecheck"
+kind = "command"
+run = "npm run typecheck"
+on = ["build", "verify"]
+paths = ["src/**", "vite.config.ts", "package.json", "tsconfig.json"]
+
+[[step]]
+id = "test"
+kind = "command"
+run = "npm test"
+on = ["verify"]
+
+[[step]]
+id = "build"
+kind = "command"
+run = "npm run build"
+on = ["verify"]
+
+[[step]]
+id = "fetch-only-in-client"
+kind = "command"
+run = "git grep --untracked -nE '\\bfetch\\(|XMLHttpRequest' -- src ':!src/api/client.ts'; test $? -eq 1"
+on = ["build", "verify"]
+paths = ["src/**"]
+
+[[invariant]]
+id = "WEB-1"
+statement = "Only src/api/client.ts calls the network; every component goes through it."
+check = "fetch-only-in-client"
+paths = ["src/**"]

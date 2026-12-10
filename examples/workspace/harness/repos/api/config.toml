@@ -1,0 +1,38 @@
+[project]
+name = "notes-api"
+
+[naming]
+rules = [{ glob = "**/*.go", style = "snake_case" }]
+
+[[step]]
+id = "gofmt"
+kind = "command"
+run = 'out=$(gofmt -l .) && test -z "$out"'
+on = ["build", "verify"]
+paths = ["**/*.go"]
+
+[[step]]
+id = "vet"
+kind = "command"
+run = "go vet ./..."
+on = ["build", "verify"]
+paths = ["**/*.go"]
+
+[[step]]
+id = "test"
+kind = "command"
+run = "go test ./..."
+on = ["verify"]
+
+[[step]]
+id = "no-raw-store"
+kind = "command"
+run = "git grep --untracked -nE '\\[\\]store\\.Note|store\\.Note\\{|sync\\.(RW)?Mutex' -- '*.go' ':!*_test.go' ':!internal/store/'; test $? -eq 1"
+on = ["build", "verify"]
+paths = ["**/*.go"]
+
+[[invariant]]
+id = "API-1"
+statement = "Only internal/store keeps notes; every other package calls it."
+check = "no-raw-store"
+paths = ["**/*.go"]

@@ -1,0 +1,4 @@
+projects/
+.harness/**/logs/
+.harness/**/proof/
+.harness/timing.json
