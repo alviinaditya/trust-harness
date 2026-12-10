@@ -295,7 +295,8 @@ plugin/
     findings.py context.py           the findings ledger; context sizes
   references/                        rubric, config, spec template, report formats
   templates/config.toml
-tests/test_harness.py                behavior tests for harness.py (throwaway git repos)
+tests/test_<area>.py                 behavior tests for the harness scripts (throwaway git repos), one file per area: scope, state, checks, git, proof, trust, output_guard, harness_paths, findings, verdict, features, stats, naming, context, inventory, specs, workspace, structure
+tests/harness_support.py             shared fixtures for those tests: script paths, sample configs, the HarnessCase and WorkspaceCase base classes
 tests/test_frontmatter.py            skill/agent frontmatter parses with the right types
 tests/install_smoke.py               installs the plugin into a temp Claude config dir and runs it on examples/sample-app
 examples/sample-app/                 small notes CLI whose harness config, specs, feature map and proof script exercise most harness features in the install smoke
