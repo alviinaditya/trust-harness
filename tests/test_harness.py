@@ -1981,6 +1981,51 @@ class HarnessTest(unittest.TestCase):
         self.assertNotIn(f"STATE {state}", changed)
         self.assertNotIn("VERIFIED", changed)
 
+    def test_state_changes_when_a_cli_module_changes(self):
+        copy = tempfile.TemporaryDirectory()
+        self.addCleanup(copy.cleanup)
+        plugin = Path(copy.name) / "plugin"
+        shutil.copytree(SCRIPT.parent.parent, plugin, ignore=shutil.ignore_patterns("__pycache__"))
+        self.write("src/app.py", "x = 1\n")
+
+        def state():
+            out = run_py(plugin / "scripts" / "harness.py", self.root, self.state, "scope")[1]
+            return re.search(r"STATE (\w+)", out).group(1)
+
+        before = state()
+        module = plugin / "scripts" / "lib" / "naming.py"
+        module.write_text(module.read_text() + "\n# edited\n")
+        self.assertNotEqual(state(), before)
+        run_py(plugin / "scripts" / "trust.py", self.root, self.state, str(self.root))
+        self.assertEqual(list(plugin.rglob("__pycache__")), [], "the scripts wrote bytecode into the plugin")
+
+    def test_every_script_stays_under_400_lines(self):
+        for path in sorted(SCRIPT.parent.rglob("*.py")):
+            count = len(path.read_text().splitlines())
+            self.assertLessEqual(count, 400, f"{path.relative_to(SCRIPT.parent)} has {count} lines; split it by area")
+
+    def test_no_script_imports_a_name_it_never_uses(self):
+        import ast
+        unused = []
+        for path in sorted(SCRIPT.parent.rglob("*.py")):
+            tree = ast.parse(path.read_text())
+            bound = {}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        bound[(alias.asname or alias.name).split(".")[0]] = node.lineno
+                elif isinstance(node, ast.ImportFrom) and node.module != "__future__":
+                    for alias in node.names:
+                        bound[alias.asname or alias.name] = node.lineno
+            loaded = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+            # A local of the same name hides an import: the import looks used but never is.
+            rebound = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+            rebound |= {n.arg for n in ast.walk(tree) if isinstance(n, ast.arg)}
+            rebound |= {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+            unused += [f"{path.relative_to(SCRIPT.parent)}:{line} {name}" for name, line in bound.items()
+                       if name not in loaded or name in rebound]
+        self.assertEqual(unused, [], "imported but never used, or hidden by a local of the same name")
+
     def test_scope_lists_new_markdown_the_spec_does_not_name(self):
         self.write(".harness/specs/2026-01-01-thing.md", self.SPEC)
         self.write("docs/guide.md", "usage\n")

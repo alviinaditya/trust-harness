@@ -16,11 +16,16 @@ import secrets
 import sys
 from pathlib import Path
 
-import harness
+sys.dont_write_bytecode = True  # so an installed plugin gets no __pycache__
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # lib lives beside this script
+
+from lib.output import die, guarded_output, one_line, say_reserved, say_result
+from lib.trust_store import load_pending, print_untrusted, record_trusted, root_commands, save_pending, trust_command, trust_file, untrusted_commands
 
 
 def main() -> int:
-    with harness.guarded_output():
+    with guarded_output():
         return run()
 
 
@@ -31,36 +36,36 @@ def run() -> int:
     parser.add_argument("--config")
     args = parser.parse_args()
     if not Path(args.root).is_dir():
-        harness.die("usage: python3 trust.py <root> [<token>] [--config <file>]")
+        die("usage: python3 trust.py <root> [<token>] [--config <file>]")
     root = Path(args.root).resolve()
     key = str(root)
     config = os.path.abspath(args.config) if args.config else None
-    commands = harness.root_commands(root, config)
-    untrusted = harness.untrusted_commands(root, commands)
-    pending = harness.load_pending(root)
+    commands = root_commands(root, config)
+    untrusted = untrusted_commands(root, commands)
+    pending = load_pending(root)
     if args.token is None:
         if not untrusted:
-            harness.say_reserved(f"TRUST {root}: nothing untrusted")
+            say_reserved(f"TRUST {root}: nothing untrusted")
             return 0
         token = secrets.token_hex(16)
         pending[key] = {"token": token, "commands": untrusted, "config": config}
-        harness.save_pending(root, pending)
-        harness.print_untrusted(untrusted)
-        harness.say_reserved(f"NEXT run yourself: ! {harness.trust_command(root, token, config)}")
+        save_pending(root, pending)
+        print_untrusted(untrusted)
+        say_reserved(f"NEXT run yourself: ! {trust_command(root, token, config)}")
         return 2
     entry = pending.get(key)
     if not isinstance(entry, dict) or not isinstance(entry.get("token"), str) \
             or not hmac.compare_digest(entry["token"].encode(), args.token.encode()):
-        harness.die(f"no pending review of {root} has that token; nothing recorded. Run without a token to review again")
+        die(f"no pending review of {root} has that token; nothing recorded. Run without a token to review again")
     if entry.get("config") != config or entry.get("commands") != [list(pair) for pair in untrusted]:
-        harness.die(f"the untrusted commands of {root} changed since they were listed; "
-                    f"nothing recorded. Run without a token to review them again")
-    harness.record_trusted(root, commands)
+        die(f"the untrusted commands of {root} changed since they were listed; "
+            f"nothing recorded. Run without a token to review them again")
+    record_trusted(root, commands)
     del pending[key]
-    harness.save_pending(root, pending)
-    harness.say_reserved(f"TRUST {root}: {len(commands)} command(s) in {harness.trust_file(root)}")
+    save_pending(root, pending)
+    say_reserved(f"TRUST {root}: {len(commands)} command(s) in {trust_file(root)}")
     for step_id, command in commands:
-        harness.say_result(f"TRUSTED {step_id}: {harness.one_line(command)}")
+        say_result(f"TRUSTED {step_id}: {one_line(command)}")
     return 0
 
 

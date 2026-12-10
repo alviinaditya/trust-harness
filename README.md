@@ -282,7 +282,17 @@ plugin/
   agents/builder.md                  writes one unit of work within the files it owns
   agents/quality-reviewer.md         read-only reviewer, compact findings
   agents/ac-verifier.md              skeptical AC judge
-  scripts/harness.py                 scope, checks, git, naming, inventory, where, workspace, spec-check, report-path, verdict, context
+  scripts/harness.py                 entry point: arguments and dispatch to the subcommands (scope, checks, git, naming, inventory, where, workspace, spec-check, report-path, verdict, context, proof, stats, features, findings)
+  scripts/trust.py                   the user's command to trust a root's configured commands
+  scripts/lib/                       the code, one module per area, each at most 400 lines (a test enforces it)
+    output.py repo.py                output guard and text helpers; git, workspace discovery, config loading
+    scope.py state.py checks.py      changed files and steps; the verify STATE and timing; running command steps
+    trust_store.py                   the trust store and its refusal to run untrusted commands
+    githygiene.py naming.py          git subcommand; naming subcommand
+    inventory.py workspace.py        inventory subcommand; where and workspace subcommands
+    specs.py verdict.py              spec lookup and structure, report paths and parsing; a report's verdict
+    proof.py stats.py features.py    proof scripts; loop health; the feature map
+    findings.py context.py           the findings ledger; context sizes
   references/                        rubric, config, spec template, report formats
   templates/config.toml
 tests/test_harness.py                behavior tests for harness.py (throwaway git repos)
