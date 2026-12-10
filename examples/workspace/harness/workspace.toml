@@ -26,5 +26,5 @@ default_acs = [
 [[step]]
 id = "contract"
 kind = "command"
-run = "node dev/check-contract.mjs"
+run = "node {workspace}/dev/check-contract.mjs"
 on = ["build", "verify"]

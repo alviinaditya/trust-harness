@@ -313,13 +313,13 @@ def stage_verdict(sb: Sandbox) -> None:
     for path in (f"api:{handler}", f"web:{client}"):
         row = next((r for r in rows if isinstance(r, dict) and r.get("path") == path), None)
         expect(row is not None and row.get("line_hash"), f"the ledger has no entry for {path} with a line_hash", ledger_text)
-    code, out = sb.harness_cmd("verdict", str(report), repo="api")
+    code, out = sb.harness_cmd("verdict", str(report))
     expect(has(r"^VERDICT FAIL", out) and "**FAIL**" in report.read_text(), "an open major finding did not give VERDICT FAIL", out)
     code, out = sb.harness_cmd("findings", "set", "F-1", "--status", "fixed", "--ref", "smoke")
     expect(code == 0, "findings set did not close the major finding", out)
     with report.open("a") as handle:
         handle.write("\n## Fix round 1\nThe handler limits the body.\napi checks: RESULT PASS (test)\n")
-    code, out = sb.harness_cmd("verdict", str(report), repo="api")
+    code, out = sb.harness_cmd("verdict", str(report))
     expect(has(r"^VERDICT PASS", out) and has(r"^Wall time: \d+ min", report.read_text()),
            "the fixed finding and fix round did not give VERDICT PASS with a Wall time line", out)
     print("SMOKE verdict ok")

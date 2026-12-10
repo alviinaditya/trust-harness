@@ -728,11 +728,10 @@ def substitute(template: str, ready: dict[str, str]) -> str:
 
 def render_step(step: dict, scoped: list[str] | None) -> tuple[str, list[str]]:
     """The shell text of a step and its arguments. Files never enter the text: {files} becomes "$@",
-    and the files (or '.' for all) are passed as separate arguments."""
+    and the files (or '.' for all) are passed as separate arguments. {workspace} becomes "$HARNESS_WORKSPACE"."""
     command = step["run"]
-    if "{files}" not in command:
-        return command, []
-    return substitute(command, {"files": '"$@"'}), ["."] if scoped is None else scoped
+    text = substitute(command, {"files": '"$@"', "workspace": '"$HARNESS_WORKSPACE"'})
+    return text, (["."] if scoped is None else scoped) if "{files}" in command else []
 
 
 def contained(home: Path, target: Path) -> Path:
@@ -762,7 +761,8 @@ def cmd_checks(args: argparse.Namespace) -> int:
         print(f"SCOPE {label}: no changed files, nothing to check")
         return 0
     state = None if args.no_cache else code_state(root)  # taken before steps write anything
-    return run_steps(args, root, config, files, label, harness_dir(root) / "logs", state, args.config)
+    return run_steps(args, root, config, files, label, harness_dir(root) / "logs", state, args.config,
+                     (workspace_of(root) or (None,))[0])
 
 
 def workspace_checks(args: argparse.Namespace) -> int:
@@ -775,11 +775,11 @@ def workspace_checks(args: argparse.Namespace) -> int:
     for step in config.get("step", []):
         if step.get("optional"):
             die(f"workspace step '{step['id']}': optional is only for a repo's own steps")
-    return run_steps(args, workspace, config, None, "workspace", workspace / ".harness" / "logs", None)
+    return run_steps(args, workspace, config, None, "workspace", workspace / ".harness" / "logs", None, None, workspace)
 
 
 def run_steps(args: argparse.Namespace, root: Path, config: dict, files: list[str] | None,
-              label: str, log_dir: Path, state: str | None, override: str | None = None) -> int:
+              label: str, log_dir: Path, state: str | None, override: str | None = None, workspace: Path | None = None) -> int:
     tail_lines = config.get("checks", {}).get("tail_lines", 25)
     home = harness_home(root)
     log_dir = contained(home, log_dir)
@@ -787,12 +787,16 @@ def run_steps(args: argparse.Namespace, root: Path, config: dict, files: list[st
     selected, _ = applicable_steps(config, files, args.on, chosen_steps(config, args, root), only_steps(config, args, root))
     steps = [(step, scoped) for step, scoped in selected if step["kind"] == "command"]
     print(f"SCOPE {label} | stage '{args.on}' | {len(steps)} command step(s)")
+    if not workspace:
+        for step, _ in steps:
+            if "{workspace}" in step["run"]:
+                die(f"step '{step['id']}' uses {{workspace}}, which needs workspace mode, but {root} is not part of a workspace (no .harness/workspace.toml above it, or its repos globs don't match it)")
     plan = []
     for step, scoped in steps:
         command, argv = render_step(step, scoped)
         pass_file = contained(home, log_dir / f"{step['id']}.pass")
         log_path = contained(home, log_dir / f"{step['id']}.log")
-        key = state and hashlib.sha256(json.dumps([state, command, argv]).encode()).hexdigest()
+        key = state and "{workspace}" not in step["run"] and hashlib.sha256(json.dumps([state, command, argv]).encode()).hexdigest()
         plan.append((step, command, argv, pass_file, log_path, key,
                      bool(key and pass_file.exists() and pass_file.read_text() == key)))
     require_trusted(root, [(step["id"], step["run"]) for step, *_ in plan], override)
@@ -806,7 +810,7 @@ def run_steps(args: argparse.Namespace, root: Path, config: dict, files: list[st
         try:
             result = subprocess.run(
                 ["sh", "-c", command, "harness", *argv], cwd=root, capture_output=True, text=True,
-                timeout=step.get("timeout", 900),
+                timeout=step.get("timeout", 900), env={**os.environ, "HARNESS_WORKSPACE": str(workspace)} if workspace else None,
             )
             output, code = result.stdout + result.stderr, result.returncode
         except subprocess.TimeoutExpired as error:
@@ -1386,7 +1390,8 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     header = REPORT_VERDICT.search(text)
     if not header:
         die(f"{report.name}: no 'Verdict: **PASS|FAIL|INCOMPLETE**' line")
-    fail_on = load_config(root, args.config).get("verify", {}).get("fail_on", "major")
+    config = soft_config(root, args.config) if workspace_of(root) else load_config(root, args.config)
+    fail_on = config.get("verify", {}).get("fail_on", "major")
     if fail_on not in SEVERITIES:
         die(f"verify.fail_on must be one of {SEVERITIES}, got '{fail_on}'")
     ledger = load_ledger(root)

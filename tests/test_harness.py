@@ -15,6 +15,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 # Split so this file itself never matches the secret scan.
@@ -2208,6 +2209,121 @@ class WorkspaceTest(unittest.TestCase):
         self.write(self.ws, ".gitignore", "projects/\n.harness/**/proof/\n")
         _, out = self.run_cli("proof", "run", "x", "--scenario", "install")
         self.assertNotIn("not ignored", out)
+
+    def spaced_workspace(self, repo_step, workspace_step):
+        """Move the fixture to a path with a space, with one step using {workspace} in the repo's config and one in the workspace's."""
+        self.ws = Path(self.tmp.name) / "sp ace" / "env"
+        self.init_repo(self.ws)
+        self.write(self.ws, ".gitignore", "projects/\n")
+        self.write(self.ws, ".harness/workspace.toml", textwrap.dedent("""
+            [workspace]
+            name = "acme"
+            repos = ["projects/*"]
+
+            [[step]]
+            id = "ws-step"
+            kind = "command"
+            run = "%s"
+            """ % workspace_step))
+        self.init_repo(self.ws / "projects" / "api")
+        self.write(self.ws, ".harness/repos/api/config.toml",
+                   '[[step]]\nid = "repo-step"\nkind = "command"\nrun = "%s"\n' % repo_step)
+
+    def test_workspace_placeholder_is_one_argument_and_never_in_the_shell_text(self):
+        self.spaced_workspace("printf 'repo-got=<%s>' {workspace}", "printf 'ws-got=<%s>' {workspace}")
+        code, out = self.run_cli("--repo", "api", "checks", "--all")
+        self.assertEqual(code, 0, out)
+        code, out = self.run_cli("checks", "--workspace")
+        self.assertEqual(code, 0, out)
+        for step_id, line in (("repo-step", f"repo-got=<{self.ws}>"), ("ws-step", f"ws-got=<{self.ws}>")):
+            log = next(self.ws.rglob(f"{step_id}.log")).read_text()
+            self.assertIn(line, log)
+            self.assertRegex(log, r'(?m)^\$ printf .* "\$HARNESS_WORKSPACE"$')
+            self.assertEqual(log.splitlines()[0].count(str(self.ws)), 0, log)
+
+    def test_a_step_using_the_workspace_placeholder_is_never_cached(self):
+        self.spaced_workspace("true {workspace}", "true")
+        self.write(self.ws, ".harness/repos/api/config.toml", textwrap.dedent('''
+            [[step]]
+            id = "repo-step"
+            kind = "command"
+            run = "true {workspace}"
+
+            [[step]]
+            id = "plain"
+            kind = "command"
+            run = "true"
+            '''))
+        for _ in range(2):
+            code, out = self.run_cli("--repo", "api", "checks", "--all")
+            self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?m)^PASS repo-step \(\d")
+        self.assertNotRegex(out, r"(?m)^PASS repo-step \(cached")
+        self.assertRegex(out, r"(?m)^PASS plain \(cached")
+
+    def test_workspace_placeholder_outside_workspace_mode_stops_checks_before_any_step_runs(self):
+        repo = Path(self.tmp.name) / "single"
+        self.init_repo(repo)
+        marker = repo / "ran.txt"
+        self.write(repo, ".harness/config.toml", textwrap.dedent("""
+            [[step]]
+            id = "first"
+            kind = "command"
+            run = "touch ran.txt"
+
+            [[step]]
+            id = "needs-ws"
+            kind = "command"
+            run = "ls {workspace}"
+            """))
+        trust_root(repo, self.state, repo)
+        code, out = run_py(SCRIPT, repo, self.state, "checks", "--all")
+        self.assertEqual(code, 2, out)
+        self.assertIn("ERROR: step 'needs-ws' uses {workspace}", out)
+        self.assertIn("is not part of a workspace (no .harness/workspace.toml above it, or its repos globs don't match it)", out)
+        self.assertFalse(marker.exists())
+
+    def test_a_step_outside_workspace_mode_keeps_an_inherited_harness_workspace(self):
+        repo = Path(self.tmp.name) / "single"
+        self.init_repo(repo)
+        self.write(repo, ".harness/config.toml", textwrap.dedent("""
+            [[step]]
+            id = "env"
+            kind = "command"
+            run = 'printf "%s" "$HARNESS_WORKSPACE" > env.txt'
+            """))
+        trust_root(repo, self.state, repo)
+        with mock.patch.dict(os.environ, {"HARNESS_WORKSPACE": "inherited"}):
+            code, out = run_py(SCRIPT, repo, self.state, "checks", "--all", "--no-cache")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((repo / "env.txt").read_text(), "inherited")
+
+    def verdict_report_at_workspace(self, finding):
+        self.write(self.ws, ".harness/reports/v-verify.md",
+                   "# Verify: x\n\nVerdict: **PASS** \u00b7 Base: `main` \u00b7 Date: 2026-12-10\n\n"
+                   "## Acceptance criteria\n| AC | Verdict | Evidence |\n|---|---|---|\n| AC-1 | PASS | e |\n\n"
+                   f"## Gates\nchecks: RESULT PASS (ok 0.1s)\n\n## Findings (confirmed)\n{finding}\n\n"
+                   "Dropped as unconfirmed: 0\n\n## Next steps\n1. x\n")
+        return ".harness/reports/v-verify.md"
+
+    def test_verdict_at_the_workspace_root_uses_the_workspace_fail_on(self):
+        report = self.verdict_report_at_workspace("- [minor] tidy/T1 src/a.py:1 \u2014 meh. Fix: y.")
+        self.assertFalse((self.ws / ".harness/config.toml").exists())
+        self.assertEqual(self.run_cli("verdict", report), (0, "VERDICT PASS\n"))
+        workspace_toml = self.ws / ".harness/workspace.toml"
+        workspace_toml.write_text(workspace_toml.read_text() + '\n[verify]\nfail_on = "minor"\n')
+        code, out = self.run_cli("verdict", report)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^VERDICT FAIL$")
+        self.assertRegex(out, r"(?m)^REASON \[minor\] tidy/T1")
+
+    def test_verdict_in_a_single_repo_without_a_config_still_dies(self):
+        repo = Path(self.tmp.name) / "single"
+        self.init_repo(repo)
+        self.write(repo, ".harness/reports/r.md", "Verdict: **PASS**\n")
+        code, out = run_py(SCRIPT, repo, self.state, "verdict", ".harness/reports/r.md")
+        self.assertEqual(code, 2, out)
+        self.assertIn("no config at", out)
 
     def test_workspace_findings_need_the_repo_when_a_path_is_in_two_repos(self):
         finding = "- [blocker] security/V1 {} — raw query. Fix: bind it."
