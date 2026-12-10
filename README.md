@@ -276,8 +276,10 @@ Measured on a small Node project (one feature with 3 tasks and 15 ACs):
 
 ```
 .claude-plugin/marketplace.json     local marketplace (this repo)
+LICENSE                             MIT
 plugin/
   .claude-plugin/plugin.json
+  LICENSE                           the same MIT text, so the installed plugin carries it
   skills/{init,plan,build,verify,audit}/SKILL.md
   agents/builder.md                  writes one unit of work within the files it owns
   agents/quality-reviewer.md         read-only reviewer, compact findings
